@@ -689,3 +689,47 @@ def test_worker_success_response_is_minimal(worker):
     base, _, _ = worker
     r = _post(base, "/resize", {"input_file": "in.png", "output_file": "o.png", "scale": 2})
     assert r.json() == {"success": True}
+
+
+# ============================================================
+# GET /version: fixed command, only the parsed version is returned
+# ============================================================
+
+FFMPEG_VERSION_OUTPUT = ("ffmpeg version 5.1.6-0+deb12u1 Copyright (c) 2000-2024 the FFmpeg developers\n"
+                         "built with gcc 12 (Debian 12.2.0-14)\nconfiguration: --prefix=/usr\n")
+
+
+def test_version_runs_fixed_command(worker, monkeypatch):
+    base, fake, _ = worker
+
+    def fake_run(cmd, **kwargs):
+        fake(cmd, **kwargs)
+        return subprocess.CompletedProcess(cmd, 0, stdout=FFMPEG_VERSION_OUTPUT, stderr="")
+
+    monkeypatch.setattr(ffmpeg_worker.subprocess, "run", fake_run)
+    r = requests.get(f"{base}/version?args=-i%20/etc/passwd", timeout=5)
+    assert r.status_code == 200
+    # only the version token, never the build configuration or the command
+    assert r.json() == {"success": True, "ffmpeg_version": "5.1.6-0+deb12u1"}
+    assert fake.commands == [["ffmpeg", "-hide_banner", "-version"]]
+    assert fake.kwargs["timeout"] == ffmpeg_worker.FFMPEG_TIMEOUT_S
+
+
+def test_version_unrecognised_output_is_generic_failure(worker):
+    """FakeFFmpeg's empty stdout cannot be parsed: generic error, no output."""
+    base, _, _ = worker
+    r = requests.get(f"{base}/version", timeout=5)
+    assert r.json() == {"success": False, "error": "FFmpeg operation failed"}
+
+
+@pytest.mark.parametrize("stdout, expected", [
+    (FFMPEG_VERSION_OUTPUT, "5.1.6-0+deb12u1"),
+    ("ffmpeg version n7.1 Copyright", "n7.1"),
+    ("ffmpeg version <script> x", None),
+    ("ffmpeg version " + "9" * 65, None),
+    ("something else", None),
+    ("", None),
+    (None, None),
+])
+def test_parse_ffmpeg_version(stdout, expected):
+    assert ffmpeg_worker.parse_ffmpeg_version(stdout) == expected

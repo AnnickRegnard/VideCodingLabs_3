@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
 from app.errors import validation_error_handler
 from app.limits import BodySizeLimitMiddleware, MAX_JSON_BODY_BYTES, MAX_REQUEST_BYTES
 # Import routers
-from app.routers import color, image, jpeg, battle
+from app.routers import color, image, jpeg, battle, version
 
 # Create the FastAPI application with title "practice1"
 app = FastAPI(
@@ -30,6 +30,7 @@ app.include_router(color.router)
 app.include_router(image.router)
 app.include_router(jpeg.router)
 app.include_router(battle.router)
+app.include_router(version.router)
 
 
 @app.get("/health", tags=["health"])
@@ -49,6 +50,7 @@ async def root() -> dict:
         "message": "JPEG as a Service - Practice 1",
         "docs": "/docs",
         "health": "/health",
+        "version": "/version",
         "endpoints": {
             "color": "/color/rgb-to-yuv",
             "resize": "/image/resize",

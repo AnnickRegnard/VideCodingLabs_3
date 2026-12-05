@@ -556,3 +556,42 @@ def test_full_pipeline_color_to_jpeg(test_image_file):
 
 if __name__ == "__main__":
     pytest.main([__file__, "-v"])
+
+# ============================================================
+# GET /version
+# ============================================================
+
+VERSION_CLIENT_PATCH = "app.routers.version.get_ffmpeg_client"
+
+
+@patch(VERSION_CLIENT_PATCH)
+def test_version_success(mock_get_client):
+    """API version comes from the app, FFmpeg version from the worker."""
+    mock_get_client.return_value.ffmpeg_version.return_value = "5.1.6-0+deb12u1"
+    response = client.get("/version")
+    assert response.status_code == 200
+    assert response.json() == {"api_version": app.version,
+                               "ffmpeg_version": "5.1.6-0+deb12u1"}
+
+
+@patch(VERSION_CLIENT_PATCH)
+def test_version_worker_failure_is_generic_503(mock_get_client):
+    """Worker failure: 503 with a fixed message, no internal details."""
+    mock_get_client.return_value.ffmpeg_version.side_effect = RuntimeError(
+        "FFmpeg worker /version unreachable: http://ffmpeg:8080 /data")
+    response = client.get("/version")
+    assert response.status_code == 503
+    assert response.json() == {"detail": "FFmpeg service not available"}
+
+
+def test_version_post_not_allowed():
+    """Only GET is offered."""
+    assert client.post("/version").status_code == 405
+
+
+def test_ffmpeg_client_version_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).ffmpeg_version()

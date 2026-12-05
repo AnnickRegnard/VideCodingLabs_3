@@ -82,6 +82,12 @@ class HealthResponse(BaseModel):
     status: str = "ok"
 
 
+class VersionResponse(BaseModel):
+    """Response for GET /version."""
+    api_version: str = Field(..., description="Version of this API")
+    ffmpeg_version: str = Field(..., description="FFmpeg version used by the worker")
+
+
 class BattleCompressionResult(BaseModel):
     """Result for a single compression method in battle."""
     size_bytes: int = Field(..., description="Output file size in bytes")

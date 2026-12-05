@@ -7,6 +7,7 @@ on files in the shared /data volume.
 import functools
 import json
 import logging
+import re
 import shlex
 import subprocess
 import sys
@@ -67,6 +68,11 @@ PIX_FMT_BY_SUBSAMPLING = {
     "4:2:0": "yuv420p",
 }
 
+# GET /version: the version token from the first line of `ffmpeg -version`
+# ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a short token made of
+# these characters is ever sent back, never ffmpeg's raw output (Ex 10, H).
+FFMPEG_VERSION_RE = re.compile(r"^ffmpeg version ([A-Za-z0-9.+~_:-]{1,64})(?=\s|$)")
+
 
 def safe_path(name):
     """Map a client-supplied file name to a path inside DATA_DIR, or None.
@@ -98,6 +104,12 @@ def parse_metric(metric, stderr):
             except (IndexError, ValueError):
                 pass
     return 0.0
+
+
+def parse_ffmpeg_version(stdout):
+    """Version token from `ffmpeg -version` output, or None if not recognised."""
+    match = FFMPEG_VERSION_RE.match(stdout or "")
+    return match.group(1) if match else None
 
 
 def _logged(handler_method):
@@ -142,12 +154,14 @@ class FFmpegHandler(BaseHTTPRequestHandler):
 
     @_logged
     def do_GET(self):
-        """Handle GET requests (health check)."""
+        """Handle GET requests (health check, ffmpeg version)."""
         parsed = urlparse(self.path)
         path = parsed.path
 
         if path == "/health":
             self._send_json({"status": "ok"})
+        elif path == "/version":
+            self._handle_version()
         else:
             self._send_error(404, f"Unknown endpoint: {path}")
 
@@ -355,6 +369,23 @@ class FFmpegHandler(BaseHTTPRequestHandler):
                 return
             metrics[metric] = parse_metric(metric, result.get("stderr", ""))
         self._send_json({"success": True, **metrics})
+
+    def _handle_version(self):
+        """Report the installed ffmpeg version.
+
+        Fixed command without any caller input. It goes through _run_ffmpeg,
+        so it keeps the timeout and the concurrency limit of every other run.
+        """
+        result = self._run_ffmpeg(["ffmpeg", "-hide_banner", "-version"])
+        version = parse_ffmpeg_version(result.get("stdout")) if result.get("success") else None
+        if version is None:
+            if result.get("success"):
+                logger.warning("ffmpeg -version output not recognised: %r",
+                               (result.get("stdout") or "")[:200])
+                result = {"success": False, "error": "unrecognised -version output"}
+            self._send_result(result)   # generic failure, details only in the log
+            return
+        self._send_json({"success": True, "ffmpeg_version": version})
 
     def _run_ffmpeg(self, cmd):
         """Run ffmpeg command and return result dict."""

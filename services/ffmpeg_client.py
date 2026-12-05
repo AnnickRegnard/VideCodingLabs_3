@@ -42,6 +42,25 @@ class FFmpegClient:
         except Exception:
             return False
 
+    def ffmpeg_version(self) -> str:
+        """Return the ffmpeg version reported by the worker's GET /version.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        try:
+            response = requests.get(f"{self.base_url}/version", timeout=10)
+            result = response.json()
+        except (requests.RequestException, ValueError) as e:
+            raise RuntimeError(f"FFmpeg worker /version unreachable: {e}") from e
+        version = result.get("ffmpeg_version") if isinstance(result, dict) else None
+        if response.status_code != 200 or not result.get("success") \
+                or not isinstance(version, str):
+            raise RuntimeError(f"FFmpeg worker /version failed: HTTP {response.status_code}")
+        return version
+
     def _save_temp_image(self, img_array: np.ndarray, prefix: str = "input") -> str:
         """Save image array to shared data directory, return filename."""
         filename = f"{prefix}_{uuid.uuid4().hex}.png"
