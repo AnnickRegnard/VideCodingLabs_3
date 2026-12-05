@@ -232,3 +232,14 @@ attacks/output/
 /resized.png
 /resized_4x.png
 /chroma_*.png
+
+# S2: never commit videos
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.m4v
+*.ts
+*.y4m
+videos/
