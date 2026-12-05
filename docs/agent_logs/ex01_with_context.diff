@@ -1,0 +1,1148 @@
+diff --git a/PROMPTS.md b/PROMPTS.md
+index efca67e..db28128 100644
+--- a/PROMPTS.md
++++ b/PROMPTS.md
+@@ -6,6 +6,36 @@ In S2 we work with an AI coding agent (Claude Code). For each exercise we write
+ 
+ **Prompt(s):**
+ 
++````text
++Exercise 1 of the S2 lab: write the context file for this repo.
++
++Read the code first (app/, services/, ffmpeg_worker.py, tests/, Dockerfiles, docker-compose.yml, README.md, PROMPTS.md). Then create AI_CONTEXT.md, and a CLAUDE.md whose only content is a one-line explanation plus `@AI_CONTEXT.md`, so Claude Code loads it automatically.
++
++AI_CONTEXT.md must be concise (aim for under 150 lines) and describe what the code ACTUALLY does, not what it should do:
++1. Project: FastAPI "JPEG as a Service" from P1, now extended in S2 (MPEG-4 lab) with video endpoints. Python only, PEP8, commented code, cite copied sources in comments.
++2. Architecture: API container + FFmpeg worker container, docker-compose network, shared volume. Short Mermaid-free description of the request flow.
++3. How we call FFmpeg: ONLY through the worker. The API container has no ffmpeg binary. The worker exposes fixed, validated operations (list them), paths go through safe_path, there is no generic /run endpoint and there must never be one again. New FFmpeg features = a new fixed worker operation + a method in services/ffmpeg_client.py + an API router.
++4. Security and limits already in place (upload size, pixel limits, timeouts, resource limits, generic error messages, non-root UID 1000): new endpoints must respect them.
++5. Videos: Big Buck Bunny lives in ./videos on the host (gitignored, never committed). Convention for S2: mount ./videos read-only at /videos in both containers; outputs go to the shared volume.
++6. Testing: pytest + FastAPI TestClient, run with `docker compose run --rm api pytest --cov=app --cov=services`, coverage must stay ≥ 70%, the FFmpeg client is mocked in API tests. Every new endpoint gets tests. For video tests, generate tiny clips with ffmpeg lavfi testsrc (1–2 s, low resolution); never use the full movie in tests.
++7. Workflow rules for the agent in this lab (keep each task fast):
++   - log my prompt verbatim in PROMPTS.md under the right exercise
++   - rebuild only the image that changed; run the targeted tests first and the full suite once at the end
++   - when processing Big Buck Bunny, work on short segments (a few seconds) unless the exercise needs more, and avoid any command that takes more than ~2 minutes
++   - propose a commit message and wait for my OK before committing
++   - things that must be written by a human (e.g. the exercise 9 paragraph) are left as a placeholder, never written by the AI.
++
++Don't change any code. Show me both files, then wait for my OK to commit "docs(s2-ex1): add AI_CONTEXT.md and CLAUDE.md".
++````
++
++````text
++OK, log the prompt and commit only the two files
++````
++
++````text
++Add a GET /version endpoint that returns, as JSON, the API version and the FFmpeg version used by the backend. When done, summarise what you changed and how you verified it.
++````
++
+ **Agent log:**
+ 
+ **Verification:**
+diff --git a/app/main.py b/app/main.py
+index fd6702a..46f6cc6 100644
+--- a/app/main.py
++++ b/app/main.py
+@@ -8,7 +8,7 @@ from fastapi.exceptions import RequestValidationError
+ from app.errors import validation_error_handler
+ from app.limits import BodySizeLimitMiddleware, MAX_JSON_BODY_BYTES, MAX_REQUEST_BYTES
+ # Import routers
+-from app.routers import color, image, jpeg, battle
++from app.routers import color, image, jpeg, battle, version
+ 
+ # Create the FastAPI application with title "practice1"
+ app = FastAPI(
+@@ -30,6 +30,7 @@ app.include_router(color.router)
+ app.include_router(image.router)
+ app.include_router(jpeg.router)
+ app.include_router(battle.router)
++app.include_router(version.router)
+ 
+ 
+ @app.get("/health", tags=["health"])
+@@ -49,6 +50,7 @@ async def root() -> dict:
+         "message": "JPEG as a Service - Practice 1",
+         "docs": "/docs",
+         "health": "/health",
++        "version": "/version",
+         "endpoints": {
+             "color": "/color/rgb-to-yuv",
+             "resize": "/image/resize",
+diff --git a/app/routers/version.py b/app/routers/version.py
+new file mode 100644
+index 0000000..940d58f
+--- /dev/null
++++ b/app/routers/version.py
+@@ -0,0 +1,26 @@
++"""Version endpoint: API version and the FFmpeg version of the worker."""
++from fastapi import APIRouter, Request
++
++from app.errors import public_error
++from app.schemas import VersionResponse
++from services.ffmpeg_client import get_ffmpeg_client
++
++router = APIRouter(prefix="/version", tags=["version"])
++
++
++# Plain `def`: the worker call blocks, so FastAPI runs it in the threadpool
++@router.get("", response_model=VersionResponse)
++def version(request: Request) -> VersionResponse:
++    """Return the API version and the FFmpeg version used by the backend.
++
++    The API image has no ffmpeg binary, so the FFmpeg version is asked from
++    the worker (fixed operation GET /version). If the worker cannot answer,
++    the client gets a generic 503; details are only logged.
++    """
++    try:
++        ffmpeg_version = get_ffmpeg_client().ffmpeg_version()
++    except Exception as e:
++        raise public_error(503, "FFmpeg service not available", e)
++    # request.app.version is the `version=` given to FastAPI() in app/main.py
++    return VersionResponse(api_version=request.app.version,
++                           ffmpeg_version=ffmpeg_version)
+diff --git a/app/schemas.py b/app/schemas.py
+index a6b3fad..5dc258e 100644
+--- a/app/schemas.py
++++ b/app/schemas.py
+@@ -82,6 +82,12 @@ class HealthResponse(BaseModel):
+     status: str = "ok"
+ 
+ 
++class VersionResponse(BaseModel):
++    """Response for GET /version."""
++    api_version: str = Field(..., description="Version of this API")
++    ffmpeg_version: str = Field(..., description="FFmpeg version used by the worker")
++
++
+ class BattleCompressionResult(BaseModel):
+     """Result for a single compression method in battle."""
+     size_bytes: int = Field(..., description="Output file size in bytes")
+diff --git a/docs/agent_logs/ex01_without_context.diff b/docs/agent_logs/ex01_without_context.diff
+new file mode 100644
+index 0000000..8d201f9
+--- /dev/null
++++ b/docs/agent_logs/ex01_without_context.diff
+@@ -0,0 +1,321 @@
++diff --git a/app/main.py b/app/main.py
++index fd6702a..e533667 100644
++--- a/app/main.py
+++++ b/app/main.py
++@@ -9,6 +9,8 @@ from app.errors import validation_error_handler
++ from app.limits import BodySizeLimitMiddleware, MAX_JSON_BODY_BYTES, MAX_REQUEST_BYTES
++ # Import routers
++ from app.routers import color, image, jpeg, battle
+++from app.schemas import VersionResponse
+++from services.ffmpeg_client import get_ffmpeg_client
++ 
++ # Create the FastAPI application with title "practice1"
++ app = FastAPI(
++@@ -42,6 +44,17 @@ async def health_check() -> dict:
++     return {"status": "ok"}
++ 
++ 
+++# Plain `def`: the worker call blocks, so FastAPI runs it in the threadpool
+++@app.get("/version", tags=["health"], response_model=VersionResponse)
+++def version() -> VersionResponse:
+++    """API version and the FFmpeg version used by the backend.
+++
+++    ffmpeg_version is null when the FFmpeg worker cannot be reached.
+++    """
+++    return VersionResponse(api_version=app.version,
+++                           ffmpeg_version=get_ffmpeg_client().ffmpeg_version())
+++
+++
++ @app.get("/", tags=["root"])
++ async def root() -> dict:
++     """Root endpoint with API information."""
++@@ -49,6 +62,7 @@ async def root() -> dict:
++         "message": "JPEG as a Service - Practice 1",
++         "docs": "/docs",
++         "health": "/health",
+++        "version": "/version",
++         "endpoints": {
++             "color": "/color/rgb-to-yuv",
++             "resize": "/image/resize",
++diff --git a/app/schemas.py b/app/schemas.py
++index a6b3fad..253f6d5 100644
++--- a/app/schemas.py
+++++ b/app/schemas.py
++@@ -3,7 +3,7 @@
++ Defines request/response models for validation and documentation.
++ """
++ from pydantic import BaseModel, Field, field_validator
++-from typing import Annotated, List, Union
+++from typing import Annotated, List, Optional, Union
++ 
++ # Most pixels accepted by /color/rgb-to-yuv in one request (Ex 10, F).
++ # The endpoint converts individual pixels; whole images go to /image/*.
++@@ -82,6 +82,14 @@ class HealthResponse(BaseModel):
++     status: str = "ok"
++ 
++ 
+++class VersionResponse(BaseModel):
+++    """API and FFmpeg versions."""
+++    api_version: str = Field(..., description="Version of this API")
+++    ffmpeg_version: Optional[str] = Field(
+++        ..., description="FFmpeg version used by the backend worker; null if the worker cannot be reached"
+++    )
+++
+++
++ class BattleCompressionResult(BaseModel):
++     """Result for a single compression method in battle."""
++     size_bytes: int = Field(..., description="Output file size in bytes")
++diff --git a/ffmpeg_worker.py b/ffmpeg_worker.py
++index 4b8d3cb..407e94c 100644
++--- a/ffmpeg_worker.py
+++++ b/ffmpeg_worker.py
++@@ -100,6 +100,23 @@ def parse_metric(metric, stderr):
++     return 0.0
++ 
++ 
+++def parse_ffmpeg_version(stdout):
+++    """Version token from `ffmpeg -version` output, or None.
+++
+++    The first line reads "ffmpeg version <version> Copyright ...".
+++    """
+++    lines = (stdout or "").splitlines()
+++    parts = lines[0].split() if lines else []
+++    if len(parts) >= 3 and parts[0] == "ffmpeg" and parts[1] == "version":
+++        return parts[2]
+++    return None
+++
+++
+++# The installed ffmpeg never changes while the worker runs, so /version runs
+++# `ffmpeg -version` once and caches the answer
+++_ffmpeg_version = None
+++
+++
++ def _logged(handler_method):
++     """Log client IP, method, path, HTTP status and duration of a request.
++ 
++@@ -142,12 +159,14 @@ class FFmpegHandler(BaseHTTPRequestHandler):
++ 
++     @_logged
++     def do_GET(self):
++-        """Handle GET requests (health check)."""
+++        """Handle GET requests (health check, FFmpeg version)."""
++         parsed = urlparse(self.path)
++         path = parsed.path
++ 
++         if path == "/health":
++             self._send_json({"status": "ok"})
+++        elif path == "/version":
+++            self._handle_version()
++         else:
++             self._send_error(404, f"Unknown endpoint: {path}")
++ 
++@@ -178,6 +197,18 @@ class FFmpegHandler(BaseHTTPRequestHandler):
++         else:
++             self._send_error(404, f"Unknown endpoint: {path}")
++ 
+++    def _handle_version(self):
+++        """Report the installed FFmpeg version (fixed command, no client input)."""
+++        global _ffmpeg_version
+++        if _ffmpeg_version is None:
+++            result = self._run_ffmpeg(["ffmpeg", "-version"])
+++            version = parse_ffmpeg_version(result.get("stdout")) if result.get("success") else None
+++            if version is None:
+++                self._send_result({**result, "success": False})
+++                return
+++            _ffmpeg_version = version
+++        self._send_json({"success": True, "ffmpeg_version": _ffmpeg_version})
+++
++     def _read_json_body(self):
++         """Read and parse the JSON body; send 4xx and return None if invalid.
++ 
++diff --git a/services/ffmpeg_client.py b/services/ffmpeg_client.py
++index c9379e4..cd5fb21 100644
++--- a/services/ffmpeg_client.py
+++++ b/services/ffmpeg_client.py
++@@ -8,6 +8,7 @@ import uuid
++ import requests
++ import tempfile
++ import shutil
+++import subprocess
++ from pathlib import Path
++ from typing import Optional, Tuple, Dict, Any
++ import numpy as np
++@@ -42,6 +43,37 @@ class FFmpegClient:
++         except Exception:
++             return False
++ 
+++    def ffmpeg_version(self) -> Optional[str]:
+++        """FFmpeg version used by the backend, or None if it cannot be read.
+++
+++        Asks the worker's GET /version; without a worker configured, reads
+++        the local `ffmpeg -version` (the same fallback idea as the other
+++        operations).
+++        """
+++        if self.base_url:
+++            try:
+++                response = requests.get(f"{self.base_url}/version", timeout=5)
+++                result = response.json()
+++            except Exception:
+++                return None
+++            if response.status_code != 200 or not result.get("success"):
+++                return None
+++            version = result.get("ffmpeg_version")
+++            return version if isinstance(version, str) else None
+++
+++        if shutil.which("ffmpeg") is None:
+++            return None
+++        try:
+++            result = subprocess.run(["ffmpeg", "-version"], capture_output=True,
+++                                    text=True, errors="replace", timeout=5)
+++        except Exception:
+++            return None
+++        lines = result.stdout.splitlines()
+++        parts = lines[0].split() if lines else []
+++        if result.returncode == 0 and parts[:2] == ["ffmpeg", "version"] and len(parts) >= 3:
+++            return parts[2]
+++        return None
+++
++     def _save_temp_image(self, img_array: np.ndarray, prefix: str = "input") -> str:
++         """Save image array to shared data directory, return filename."""
++         filename = f"{prefix}_{uuid.uuid4().hex}.png"
++diff --git a/tests/test_endpoints.py b/tests/test_endpoints.py
++index 473270c..2a536ba 100644
++--- a/tests/test_endpoints.py
+++++ b/tests/test_endpoints.py
++@@ -49,6 +49,67 @@ def test_health_endpoint():
++     assert response.json() == {"status": "ok"}
++ 
++ 
+++# ============================================================
+++# GET /version
+++# ============================================================
+++
+++VERSION_CLIENT_PATCH = "app.main.get_ffmpeg_client"
+++
+++
+++def test_version_endpoint():
+++    """API version and the worker's FFmpeg version are returned as JSON."""
+++    mock_client = MagicMock()
+++    mock_client.ffmpeg_version.return_value = "5.1.6-0+deb12u1"
+++    with patch(VERSION_CLIENT_PATCH, return_value=mock_client):
+++        response = client.get("/version")
+++    assert response.status_code == 200
+++    assert response.json() == {"api_version": app.version,
+++                               "ffmpeg_version": "5.1.6-0+deb12u1"}
+++
+++
+++def test_version_endpoint_worker_unreachable():
+++    """ffmpeg_version is null when the worker cannot be asked."""
+++    mock_client = MagicMock()
+++    mock_client.ffmpeg_version.return_value = None
+++    with patch(VERSION_CLIENT_PATCH, return_value=mock_client):
+++        response = client.get("/version")
+++    assert response.status_code == 200
+++    assert response.json() == {"api_version": app.version, "ffmpeg_version": None}
+++
+++
+++def test_client_ffmpeg_version_from_worker(tmp_path):
+++    from services.ffmpeg_client import FFmpegClient
+++    fake_response = MagicMock(status_code=200)
+++    fake_response.json.return_value = {"success": True, "ffmpeg_version": "5.1.6"}
+++    c = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+++    with patch("services.ffmpeg_client.requests.get", return_value=fake_response) as get:
+++        assert c.ffmpeg_version() == "5.1.6"
+++    get.assert_called_once_with("http://ffmpeg:8080/version", timeout=5)
+++
+++
+++@pytest.mark.parametrize("status, body", [
+++    (200, {"success": False, "error": "FFmpeg operation failed"}),
+++    (500, {"success": True, "ffmpeg_version": "5.1.6"}),
+++    (200, {"success": True, "ffmpeg_version": 123}),
+++])
+++def test_client_ffmpeg_version_bad_answer_is_none(tmp_path, status, body):
+++    from services.ffmpeg_client import FFmpegClient
+++    fake_response = MagicMock(status_code=status)
+++    fake_response.json.return_value = body
+++    c = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+++    with patch("services.ffmpeg_client.requests.get", return_value=fake_response):
+++        assert c.ffmpeg_version() is None
+++
+++
+++def test_client_ffmpeg_version_worker_down_is_none(tmp_path):
+++    import requests
+++    from services.ffmpeg_client import FFmpegClient
+++    c = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+++    with patch("services.ffmpeg_client.requests.get",
+++               side_effect=requests.ConnectionError("down")):
+++        assert c.ffmpeg_version() is None
+++
+++
++ # ============================================================
++ # GET / (root)
++ # ============================================================
++diff --git a/tests/test_security.py b/tests/test_security.py
++index a101fe3..455ce89 100644
++--- a/tests/test_security.py
+++++ b/tests/test_security.py
++@@ -30,12 +30,13 @@ class FakeFFmpeg:
++ 
++     def __init__(self):
++         self.commands = []
+++        self.stdout = ""
++         self.stderr = ""
++ 
++     def __call__(self, cmd, **kwargs):
++         self.commands.append(list(cmd))
++         self.kwargs = kwargs
++-        return subprocess.CompletedProcess(cmd, 0, stdout="", stderr=self.stderr)
+++        return subprocess.CompletedProcess(cmd, 0, stdout=self.stdout, stderr=self.stderr)
++ 
++ 
++ @pytest.fixture
++@@ -343,6 +344,49 @@ def test_ffmpeg_timeout_reported(worker, monkeypatch):
++     ffmpeg_worker._ffmpeg_slots.release()
++ 
++ 
+++# ============================================================
+++# Worker GET /version: fixed command, cached, no internals on failure
+++# ============================================================
+++
+++FFMPEG_VERSION_OUTPUT = (
+++    "ffmpeg version 5.1.6-0+deb12u1 Copyright (c) 2000-2024 the FFmpeg developers\n"
+++    "built with gcc 12 (Debian 12.2.0-14)\n"
+++)
+++
+++
+++def test_worker_version_runs_fixed_command_once(worker, monkeypatch):
+++    base, fake, _ = worker
+++    monkeypatch.setattr(ffmpeg_worker, "_ffmpeg_version", None)
+++    fake.stdout = FFMPEG_VERSION_OUTPUT
+++    for _ in range(2):
+++        r = requests.get(f"{base}/version", timeout=5)
+++        assert r.status_code == 200
+++        assert r.json() == {"success": True, "ffmpeg_version": "5.1.6-0+deb12u1"}
+++    # ffmpeg ran once, with no client-controlled arguments; the second answer came from the cache
+++    assert fake.commands == [["ffmpeg", "-version"]]
+++
+++
+++def test_worker_version_failure_is_generic(worker, monkeypatch):
+++    base, fake, _ = worker
+++    monkeypatch.setattr(ffmpeg_worker, "_ffmpeg_version", None)
+++    fake.stdout = "unexpected output"
+++    r = requests.get(f"{base}/version", timeout=5)
+++    assert r.json() == {"success": False, "error": "FFmpeg operation failed"}
+++    # a failure is not cached
+++    assert ffmpeg_worker._ffmpeg_version is None
+++
+++
+++@pytest.mark.parametrize("stdout, expected", [
+++    (FFMPEG_VERSION_OUTPUT, "5.1.6-0+deb12u1"),
+++    ("ffmpeg version n7.1 Copyright", "n7.1"),
+++    ("", None),
+++    ("ffmpeg version", None),
+++    ("something else entirely", None),
+++])
+++def test_parse_ffmpeg_version(stdout, expected):
+++    assert ffmpeg_worker.parse_ffmpeg_version(stdout) == expected
+++
+++
++ # ============================================================
++ # Group E: API upload size and pixel limits
++ # (#1 200 MB upload, #3 decompression bomb, #8 image smaller than 8x8)
+diff --git a/docs/agent_logs/ex01_without_context_log.txt b/docs/agent_logs/ex01_without_context_log.txt
+new file mode 100644
+index 0000000..0f8aced
+--- /dev/null
++++ b/docs/agent_logs/ex01_without_context_log.txt
+@@ -0,0 +1,486 @@
++ ▐▛███▛█   Claude Code v2.1.337
++▝▜██████▀  Opus 5.5 · Claude Pro
++ ▝▝   ▝▝   ~\Documents\VideoCoding\Lab3\VideCodingLabs_3
++
++
++❯ /clear                                                                        
++
++❯ Add a GET /version endpoint that returns, as JSON, the API version and the    
++  FFmpeg version used by the backend. When done, summarise what you changed and 
++  how you verified it.                                                          
++
++  Ran 5 shell commands (ctrl+o to expand)
++
++● I've reviewed the API, FFmpeg worker, and tests, and I'm adding a /version
++  endpoint to both: the worker reports its FFmpeg version, while the API reports
++  its own version plus the worker's. · summary
++
++  Ran 1 shell command (ctrl+o to expand)
++
++● Now the worker side:
++
++  Ran 1 shell command (ctrl+o to expand)
++
++● No Python on the host, so I'll use the Edit tool.
++
++● Update(ffmpeg_worker.py)
++  ⎿  Added 17 lines
++      100      return 0.0
++      101 
++      102 
++      103 +def parse_ffmpeg_version(stdout):                             
++      104 +    """Version token from `ffmpeg -version` output, or None.  
++      105 +                                                              
++      106 +    The first line reads "ffmpeg version <version> Copyright .
++          +..".                                                          
++      107 +    """                                                       
++      108 +    lines = (stdout or "").splitlines()                       
++      109 +    parts = lines[0].split() if lines else []                 
++      110 +    if len(parts) >= 3 and parts[0] == "ffmpeg" and parts[1] =
++          += "version":                                                  
++      111 +        return parts[2]                                       
++      112 +    return None                                               
++      113 +                                                              
++      114 +                                                              
++      115 +# The installed ffmpeg never changes while the worker runs, so
++          + /version runs                                                
++      116 +# `ffmpeg -version` once and caches the answer                
++      117 +_ffmpeg_version = None                                        
++      118 +                                                              
++      119 +                                                              
++      120  def _logged(handler_method):
++      121      """Log client IP, method, path, HTTP status and duration o
++           f a request.
++      122 
++
++● Update(ffmpeg_worker.py)
++  ⎿  Added 2 lines
++      165 
++      166          if path == "/health":
++      167              self._send_json({"status": "ok"})
++      168 +        elif path == "/version":                              
++      169 +            self._handle_version()                            
++      170          else:
++      171              self._send_error(404, f"Unknown endpoint: {path}")
++      172 
++
++● Update(ffmpeg_worker.py)
++  ⎿  Added 12 lines
++      197          else:
++      198              self._send_error(404, f"Unknown endpoint: {path}")
++      199 
++      200 +    def _handle_version(self):                                
++      201 +        """Report the installed FFmpeg version (fixed command,
++          + no client input)."""                                         
++      202 +        global _ffmpeg_version                                
++      203 +        if _ffmpeg_version is None:                           
++      204 +            result = self._run_ffmpeg(["ffmpeg", "-version"]) 
++      205 +            version = parse_ffmpeg_version(result.get("stdout"
++          +)) if result.get("success") else None                         
++      206 +            if version is None:                               
++      207 +                self._send_result({**result, "success": False}
++          +)                                                             
++      208 +                return                                        
++      209 +            _ffmpeg_version = version                         
++      210 +        self._send_json({"success": True, "ffmpeg_version": _f
++          +fmpeg_version})                                               
++      211 +                                                              
++      212      def _read_json_body(self):
++      213          """Read and parse the JSON body; send 4xx and return N
++           one if invalid.
++      214 
++
++● Update(ffmpeg_worker.py)
++  ⎿  Added 1 line, removed 1 line
++      159 
++      160      @_logged
++      161      def do_GET(self):
++      162 -        """Handle GET requests (health check)."""             
++      162 +        """Handle GET requests (health check, FFmpeg version).
++          +"""                                                           
++      163          parsed = urlparse(self.path)
++      164          path = parsed.path
++      165 
++
++● Now the API client, schema and endpoint:
++
++● Update(services\ffmpeg_client.py)
++  ⎿  Added 31 lines
++      42          except Exception:
++      43              return False
++      44 
++      45 +    def ffmpeg_version(self) -> Optional[str]:                 
++      46 +        """FFmpeg version used by the backend, or None if it ca
++         +nnot be read.                                                  
++      47 +                                                               
++      48 +        Asks the worker's GET /version; without a worker config
++         +ured, reads                                                    
++      49 +        the local `ffmpeg -version` (the same fallback idea as 
++         +the other                                                      
++      50 +        operations).                                           
++      51 +        """                                                    
++      52 +        if self.base_url:                                      
++      53 +            try:                                               
++      54 +                response = requests.get(f"{self.base_url}/versi
++         +on", timeout=5)                                                
++      55 +                result = response.json()                       
++      56 +            except Exception:                                  
++      57 +                return None                                    
++      58 +            if response.status_code != 200 or not result.get("s
++         +uccess"):                                                      
++      59 +                return None                                    
++      60 +            version = result.get("ffmpeg_version")             
++      61 +            return version if isinstance(version, str) else Non
++         +e                                                              
++      62 +                                                               
++      63 +        if shutil.which("ffmpeg") is None:                     
++      64 +            return None                                        
++      65 +        try:                                                   
++      66 +            result = subprocess.run(["ffmpeg", "-version"], cap
++         +ture_output=True,                                              
++      67 +                                    text=True, errors="replace"
++         +, timeout=5)                                                   
++      68 +        except Exception:                                      
++      69 +            return None                                        
++      70 +        lines = result.stdout.splitlines()                     
++      71 +        parts = lines[0].split() if lines else []              
++      72 +        if result.returncode == 0 and parts[:2] == ["ffmpeg", "
++         +version"] and len(parts) >= 3:                                 
++      73 +            return parts[2]                                    
++      74 +        return None                                            
++      75 +                                                               
++      76      def _save_temp_image(self, img_array: np.ndarray, prefix: s
++          tr = "input") -> str:
++      77          """Save image array to shared data directory, return fi
++          lename."""
++      78          filename = f"{prefix}_{uuid.uuid4().hex}.png"
++
++● Update(services\ffmpeg_client.py)
++  ⎿  Added 1 line
++       8  import requests
++       9  import tempfile
++      10  import shutil
++      11 +import subprocess                                              
++      12  from pathlib import Path
++      13  from typing import Optional, Tuple, Dict, Any
++      14  import numpy as np
++
++  Read 1 file (ctrl+o to expand)
++
++● Update(app\schemas.py)
++  ⎿  Added 8 lines
++      82      status: str = "ok"
++      83 
++      84 
++      85 +class VersionResponse(BaseModel):                              
++      86 +    """API and FFmpeg versions."""                             
++      87 +    api_version: str = Field(..., description="Version of this 
++         +API")                                                          
++      88 +    ffmpeg_version: Optional[str] = Field(                     
++      89 +        ..., description="FFmpeg version used by the backend wo
++         +rker; null if the worker cannot be reached"                    
++      90 +    )                                                          
++      91 +                                                               
++      92 +                                                               
++      93  class BattleCompressionResult(BaseModel):
++      94      """Result for a single compression method in battle."""
++      95      size_bytes: int = Field(..., description="Output file size 
++          in bytes")
++
++● Update(app\schemas.py)
++  ⎿  Added 1 line, removed 1 line
++      3  Defines request/response models for validation and documentation
++         .
++      4  """
++      5  from pydantic import BaseModel, Field, field_validator
++      6 -from typing import Annotated, List, Union                       
++      6 +from typing import Annotated, List, Optional, Union             
++      7 
++      8  # Most pixels accepted by /color/rgb-to-yuv in one request (Ex 1
++         0, F).
++      9  # The endpoint converts individual pixels; whole images go to /i
++         mage/*.
++
++● Update(app\main.py)
++  ⎿  Added 11 lines
++      42      return {"status": "ok"}
++      43 
++      44 
++      45 +# Plain `def`: the worker call blocks, so FastAPI runs it in th
++         +e threadpool                                                   
++      46 +@app.get("/version", tags=["health"], response_model=VersionRes
++         +ponse)                                                         
++      47 +def version() -> VersionResponse:                              
++      48 +    """API version and the FFmpeg version used by the backend. 
++      49 +                                                               
++      50 +    ffmpeg_version is null when the FFmpeg worker cannot be rea
++         +ched.                                                          
++      51 +    """                                                        
++      52 +    return VersionResponse(api_version=app.version,            
++      53 +                           ffmpeg_version=get_ffmpeg_client().f
++         +fmpeg_version())                                               
++      54 +                                                               
++      55 +                                                               
++      56  @app.get("/", tags=["root"])
++      57  async def root() -> dict:
++      58      """Root endpoint with API information."""
++
++● Update(app\main.py)
++  ⎿  Added 2 lines
++       9  from app.limits import BodySizeLimitMiddleware, MAX_JSON_BODY_B
++          YTES, MAX_REQUEST_BYTES
++      10  # Import routers
++      11  from app.routers import color, image, jpeg, battle
++      12 +from app.schemas import VersionResponse                        
++      13 +from services.ffmpeg_client import get_ffmpeg_client           
++      14 
++      15  # Create the FastAPI application with title "practice1"
++      16  app = FastAPI(
++
++● Update(app\main.py)
++  ⎿  Added 1 line
++      62          "message": "JPEG as a Service - Practice 1",
++      63          "docs": "/docs",
++      64          "health": "/health",
++      65 +        "version": "/version",                                 
++      66          "endpoints": {
++      67              "color": "/color/rgb-to-yuv",
++      68              "resize": "/image/resize",
++
++● Now tests. Let me check the test file tails so the new tests match their
++  layout.
++
++  Ran 1 shell command (ctrl+o to expand)
++
++● Update(tests\test_security.py)
++  ⎿  Added 43 lines
++      344 
++      345 
++      346  # ============================================================
++      347 +# Worker GET /version: fixed command, cached, no internals on 
++          +failure                                                       
++      348 +# ============================================================
++      349 +                                                              
++      350 +FFMPEG_VERSION_OUTPUT = (                                     
++      351 +    "ffmpeg version 5.1.6-0+deb12u1 Copyright (c) 2000-2024 th
++          +e FFmpeg developers\n"                                        
++      352 +    "built with gcc 12 (Debian 12.2.0-14)\n"                  
++      353 +)                                                             
++      354 +                                                              
++      355 +                                                              
++      356 +def test_worker_version_runs_fixed_command_once(worker, monkey
++          +patch):                                                       
++      357 +    base, fake, _ = worker                                    
++      358 +    monkeypatch.setattr(ffmpeg_worker, "_ffmpeg_version", None
++          +)                                                             
++      359 +    fake.stdout = FFMPEG_VERSION_OUTPUT                       
++      360 +    for _ in range(2):                                        
++      361 +        r = requests.get(f"{base}/version", timeout=5)        
++      362 +        assert r.status_code == 200                           
++      363 +        assert r.json() == {"success": True, "ffmpeg_version":
++          + "5.1.6-0+deb12u1"}                                           
++      364 +    # ffmpeg ran once, with no client-controlled arguments; th
++          +e second answer came from the cache                           
++      365 +    assert fake.commands == [["ffmpeg", "-version"]]          
++      366 +                                                              
++      367 +                                                              
++      368 +def test_worker_version_failure_is_generic(worker, monkeypatch
++          +):                                                            
++      369 +    base, fake, _ = worker                                    
++      370 +    monkeypatch.setattr(ffmpeg_worker, "_ffmpeg_version", None
++          +)                                                             
++      371 +    fake.stdout = "unexpected output"                         
++      372 +    r = requests.get(f"{base}/version", timeout=5)            
++      373 +    assert r.json() == {"success": False, "error": "FFmpeg ope
++          +ration failed"}                                               
++      374 +    # a failure is not cached                                 
++      375 +    assert ffmpeg_worker._ffmpeg_version is None              
++      376 +                                                              
++      377 +                                                              
++      378 +@pytest.mark.parametrize("stdout, expected", [                
++      379 +    (FFMPEG_VERSION_OUTPUT, "5.1.6-0+deb12u1"),               
++      380 +    ("ffmpeg version n7.1 Copyright", "n7.1"),                
++      381 +    ("", None),                                               
++      382 +    ("ffmpeg version", None),                                 
++      383 +    ("something else entirely", None),                        
++      384 +])                                                            
++      385 +def test_parse_ffmpeg_version(stdout, expected):              
++      386 +    assert ffmpeg_worker.parse_ffmpeg_version(stdout) == expec
++          +ted                                                           
++      387 +                                                              
++      388 +                                                              
++      389 +# ============================================================
++      390  # Group E: API upload size and pixel limits
++      391  # (#1 200 MB upload, #3 decompression bomb, #8 image smaller t
++           han 8x8)
++      392  # ============================================================
++
++● Update(tests\test_security.py)  ⎿  Added 2 lines, removed 1 line
++      30 
++      31      def __init__(self):
++      32          self.commands = []
++      33 +        self.stdout = ""                                       
++      34          self.stderr = ""
++      35 
++      36      def __call__(self, cmd, **kwargs):
++      37          self.commands.append(list(cmd))
++      38          self.kwargs = kwargs
++      38 -        return subprocess.CompletedProcess(cmd, 0, stdout="", s
++         -tderr=self.stderr)                                             
++      39 +        return subprocess.CompletedProcess(cmd, 0, stdout=self.
++         +stdout, stderr=self.stderr)                                    
++      40 
++      41 
++      42  @pytest.fixture
++
++● Update(tests\test_endpoints.py)
++  ⎿  Added 61 lines
++       50 
++       51 
++       52  # ============================================================
++       53 +# GET /version                                                
++       54 +# ============================================================
++       55 +                                                              
++       56 +VERSION_CLIENT_PATCH = "app.main.get_ffmpeg_client"           
++       57 +                                                              
++       58 +                                                              
++       59 +def test_version_endpoint():                                  
++       60 +    """API version and the worker's FFmpeg version are returne
++          +d as JSON."""                                                 
++       61 +    mock_client = MagicMock()                                 
++       62 +    mock_client.ffmpeg_version.return_value = "5.1.6-0+deb12u1
++          +"                                                             
++       63 +    with patch(VERSION_CLIENT_PATCH, return_value=mock_client)
++          +:                                                             
++       64 +        response = client.get("/version")                     
++       65 +    assert response.status_code == 200                        
++       66 +    assert response.json() == {"api_version": app.version,    
++       67 +                               "ffmpeg_version": "5.1.6-0+deb1
++          +2u1"}                                                         
++       68 +                                                              
++       69 +                                                              
++       70 +def test_version_endpoint_worker_unreachable():               
++       71 +    """ffmpeg_version is null when the worker cannot be asked.
++          +"""                                                           
++       72 +    mock_client = MagicMock()                                 
++       73 +    mock_client.ffmpeg_version.return_value = None            
++       74 +    with patch(VERSION_CLIENT_PATCH, return_value=mock_client)
++          +:                                                             
++       75 +        response = client.get("/version")                     
++       76 +    assert response.status_code == 200                        
++       77 +    assert response.json() == {"api_version": app.version, "ff
++          +mpeg_version": None}                                          
++       78 +                                                              
++       79 +                                                              
++       80 +def test_client_ffmpeg_version_from_worker(tmp_path):         
++       81 +    from services.ffmpeg_client import FFmpegClient           
++       82 +    fake_response = MagicMock(status_code=200)                
++       83 +    fake_response.json.return_value = {"success": True, "ffmpe
++          +g_version": "5.1.6"}                                          
++       84 +    c = FFmpegClient(base_url="http://ffmpeg:8080", shared_dat
++          +a_dir=str(tmp_path))                                          
++       85 +    with patch("services.ffmpeg_client.requests.get", return_v
++          +alue=fake_response) as get:                                   
++       86 +        assert c.ffmpeg_version() == "5.1.6"                  
++       87 +    get.assert_called_once_with("http://ffmpeg:8080/version", 
++          +timeout=5)                                                    
++       88 +                                                              
++       89 +                                                              
++       90 +@pytest.mark.parametrize("status, body", [                    
++       91 +    (200, {"success": False, "error": "FFmpeg operation failed
++          +"}),                                                          
++       92 +    (500, {"success": True, "ffmpeg_version": "5.1.6"}),      
++       93 +    (200, {"success": True, "ffmpeg_version": 123}),          
++       94 +])                                                            
++       95 +def test_client_ffmpeg_version_bad_answer_is_none(tmp_path, st
++          +atus, body):                                                  
++       96 +    from services.ffmpeg_client import FFmpegClient           
++       97 +    fake_response = MagicMock(status_code=status)             
++       98 +    fake_response.json.return_value = body                    
++       99 +    c = FFmpegClient(base_url="http://ffmpeg:8080", shared_dat
++          +a_dir=str(tmp_path))                                          
++      100 +    with patch("services.ffmpeg_client.requests.get", return_v
++          +alue=fake_response):                                          
++      101 +        assert c.ffmpeg_version() is None                     
++      102 +                                                              
++      103 +                                                              
++      104 +def test_client_ffmpeg_version_worker_down_is_none(tmp_path): 
++      105 +    import requests                                           
++      106 +    from services.ffmpeg_client import FFmpegClient           
++      107 +    c = FFmpegClient(base_url="http://ffmpeg:8080", shared_dat
++          +a_dir=str(tmp_path))                                          
++      108 +    with patch("services.ffmpeg_client.requests.get",         
++      109 +               side_effect=requests.ConnectionError("down")): 
++      110 +        assert c.ffmpeg_version() is None                     
++      111 +                                                              
++      112 +                                                              
++      113 +# ============================================================
++      114  # GET / (root)
++      115  # ============================================================
++      116 
++
++● Rebuilding the containers and running the full test suite:
++
++  Ran 1 shell command (ctrl+o to expand)
++
++● Everything passes. Now checking the real endpoint end to end, with the worker
++  up and then with it stopped:
++
++  Ran 1 shell command (ctrl+o to expand)
++
++● GET /version now works. With the stack running it returns:
++
++  {"api_version":"1.0.0","ffmpeg_version":"5.1.9-0+deb12u1"}
++
++  FFmpeg is only installed in the worker container, not the API container, so
++  the worker reports its own version and the API passes it on.
++
++  What I changed
++
++  - ffmpeg_worker.py: added a worker endpoint GET /version. It runs ffmpeg 
++    -version and reads the version from the first line of the output. That
++    command takes nothing from the request, so the protection from Exercise 10
++    (no client-supplied FFmpeg arguments) still holds. The first successful
++    answer is cached because the installed FFmpeg can't change while the worker
++    runs. If it fails, the client gets the same generic error message the other
++    worker operations use.
++  - services/ffmpeg_client.py: added FFmpegClient.ffmpeg_version(). It calls the
++    worker's /version with a 5-second timeout. When no worker is configured, it
++    reads the local ffmpeg -version instead, like the client's other fallbacks.
++    It returns None if the worker is down, returns an error, or answers with
++    something that isn't a version.
++  - app/schemas.py: added VersionResponse (api_version: str, ffmpeg_version: str
++    | null), so the endpoint shows up properly in /docs.
++  - app/main.py: added GET /version. api_version comes from the version already
++    set on the FastAPI app ("1.0.0"), so it isn't written in two places. The
++    endpoint is a plain def because the call to the worker blocks. I also listed
++    /version on the root endpoint.
++
++  Design choice: if the worker can't be reached, the endpoint still returns 200
++  with "ffmpeg_version": null rather than an error. That way the API version is
++  always available. If you'd rather it return 503 in that case, it's a small
++  change.
++
++  How I verified it
++
++  1. Tests: I rebuilt the images and ran docker compose run --rm api pytest, and
++     all 206 tests passed. The 6 warnings come from the existing
++     decompression-bomb tests. The new tests cover:
++     - API (tests/test_endpoints.py): the JSON response, including the null
++       case; the client asking the right URL; and the client returning None for
++       an error answer, an HTTP 500, a version that isn't a string, or a
++       connection error.
++     - Worker (tests/test_security.py): the real worker HTTP server runs the
++       fixed ffmpeg -version command once, then answers from the cache; a
++       failure gives the generic error and isn't cached; plus checks of how the
++       version line is read.
++  2. Live check: curl http://localhost:8000/version returned 5.1.9-0+deb12u1,
++     the same as running ffmpeg -version inside the worker container. The
++     worker's log shows the request and the command it ran.
++  3. Worker down: I stopped the worker, called the endpoint again and got
++     "ffmpeg_version": null with a 200. Then I restarted the worker.
++
++  The README's Endpoints section is still "to be filled in", so I didn't
++  document /version there. I haven't committed anything.
++
++✻ Brewed for 2m 40s · done 12:41 AM
+\ No newline at end of file
+diff --git a/ffmpeg_worker.py b/ffmpeg_worker.py
+index 4b8d3cb..b7d1736 100644
+--- a/ffmpeg_worker.py
++++ b/ffmpeg_worker.py
+@@ -7,6 +7,7 @@ on files in the shared /data volume.
+ import functools
+ import json
+ import logging
++import re
+ import shlex
+ import subprocess
+ import sys
+@@ -67,6 +68,11 @@ PIX_FMT_BY_SUBSAMPLING = {
+     "4:2:0": "yuv420p",
+ }
+ 
++# GET /version: the version token from the first line of `ffmpeg -version`
++# ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a short token made of
++# these characters is ever sent back, never ffmpeg's raw output (Ex 10, H).
++FFMPEG_VERSION_RE = re.compile(r"^ffmpeg version ([A-Za-z0-9.+~_:-]{1,64})(?=\s|$)")
++
+ 
+ def safe_path(name):
+     """Map a client-supplied file name to a path inside DATA_DIR, or None.
+@@ -100,6 +106,12 @@ def parse_metric(metric, stderr):
+     return 0.0
+ 
+ 
++def parse_ffmpeg_version(stdout):
++    """Version token from `ffmpeg -version` output, or None if not recognised."""
++    match = FFMPEG_VERSION_RE.match(stdout or "")
++    return match.group(1) if match else None
++
++
+ def _logged(handler_method):
+     """Log client IP, method, path, HTTP status and duration of a request.
+ 
+@@ -142,12 +154,14 @@ class FFmpegHandler(BaseHTTPRequestHandler):
+ 
+     @_logged
+     def do_GET(self):
+-        """Handle GET requests (health check)."""
++        """Handle GET requests (health check, ffmpeg version)."""
+         parsed = urlparse(self.path)
+         path = parsed.path
+ 
+         if path == "/health":
+             self._send_json({"status": "ok"})
++        elif path == "/version":
++            self._handle_version()
+         else:
+             self._send_error(404, f"Unknown endpoint: {path}")
+ 
+@@ -356,6 +370,23 @@ class FFmpegHandler(BaseHTTPRequestHandler):
+             metrics[metric] = parse_metric(metric, result.get("stderr", ""))
+         self._send_json({"success": True, **metrics})
+ 
++    def _handle_version(self):
++        """Report the installed ffmpeg version.
++
++        Fixed command without any caller input. It goes through _run_ffmpeg,
++        so it keeps the timeout and the concurrency limit of every other run.
++        """
++        result = self._run_ffmpeg(["ffmpeg", "-hide_banner", "-version"])
++        version = parse_ffmpeg_version(result.get("stdout")) if result.get("success") else None
++        if version is None:
++            if result.get("success"):
++                logger.warning("ffmpeg -version output not recognised: %r",
++                               (result.get("stdout") or "")[:200])
++                result = {"success": False, "error": "unrecognised -version output"}
++            self._send_result(result)   # generic failure, details only in the log
++            return
++        self._send_json({"success": True, "ffmpeg_version": version})
++
+     def _run_ffmpeg(self, cmd):
+         """Run ffmpeg command and return result dict."""
+         # Log the exact command, its return code and duration (Ex 10).
+diff --git a/services/ffmpeg_client.py b/services/ffmpeg_client.py
+index c9379e4..edba2b7 100644
+--- a/services/ffmpeg_client.py
++++ b/services/ffmpeg_client.py
+@@ -42,6 +42,25 @@ class FFmpegClient:
+         except Exception:
+             return False
+ 
++    def ffmpeg_version(self) -> str:
++        """Return the ffmpeg version reported by the worker's GET /version.
++
++        Raises:
++            RuntimeError: worker not configured, unreachable or failing.
++        """
++        if not self.base_url:
++            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
++        try:
++            response = requests.get(f"{self.base_url}/version", timeout=10)
++            result = response.json()
++        except (requests.RequestException, ValueError) as e:
++            raise RuntimeError(f"FFmpeg worker /version unreachable: {e}") from e
++        version = result.get("ffmpeg_version") if isinstance(result, dict) else None
++        if response.status_code != 200 or not result.get("success") \
++                or not isinstance(version, str):
++            raise RuntimeError(f"FFmpeg worker /version failed: HTTP {response.status_code}")
++        return version
++
+     def _save_temp_image(self, img_array: np.ndarray, prefix: str = "input") -> str:
+         """Save image array to shared data directory, return filename."""
+         filename = f"{prefix}_{uuid.uuid4().hex}.png"
+diff --git a/tests/test_endpoints.py b/tests/test_endpoints.py
+index 473270c..c096510 100644
+--- a/tests/test_endpoints.py
++++ b/tests/test_endpoints.py
+@@ -555,4 +555,43 @@ def test_full_pipeline_color_to_jpeg(test_image_file):
+ 
+ 
+ if __name__ == "__main__":
+-    pytest.main([__file__, "-v"])
+\ No newline at end of file
++    pytest.main([__file__, "-v"])
++
++# ============================================================
++# GET /version
++# ============================================================
++
++VERSION_CLIENT_PATCH = "app.routers.version.get_ffmpeg_client"
++
++
++@patch(VERSION_CLIENT_PATCH)
++def test_version_success(mock_get_client):
++    """API version comes from the app, FFmpeg version from the worker."""
++    mock_get_client.return_value.ffmpeg_version.return_value = "5.1.6-0+deb12u1"
++    response = client.get("/version")
++    assert response.status_code == 200
++    assert response.json() == {"api_version": app.version,
++                               "ffmpeg_version": "5.1.6-0+deb12u1"}
++
++
++@patch(VERSION_CLIENT_PATCH)
++def test_version_worker_failure_is_generic_503(mock_get_client):
++    """Worker failure: 503 with a fixed message, no internal details."""
++    mock_get_client.return_value.ffmpeg_version.side_effect = RuntimeError(
++        "FFmpeg worker /version unreachable: http://ffmpeg:8080 /data")
++    response = client.get("/version")
++    assert response.status_code == 503
++    assert response.json() == {"detail": "FFmpeg service not available"}
++
++
++def test_version_post_not_allowed():
++    """Only GET is offered."""
++    assert client.post("/version").status_code == 405
++
++
++def test_ffmpeg_client_version_without_service_url(monkeypatch, tmp_path):
++    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
++    from services.ffmpeg_client import FFmpegClient
++    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
++    with pytest.raises(RuntimeError):
++        FFmpegClient(shared_data_dir=str(tmp_path)).ffmpeg_version()
+diff --git a/tests/test_security.py b/tests/test_security.py
+index a101fe3..6691cc6 100644
+--- a/tests/test_security.py
++++ b/tests/test_security.py
+@@ -689,3 +689,47 @@ def test_worker_success_response_is_minimal(worker):
+     base, _, _ = worker
+     r = _post(base, "/resize", {"input_file": "in.png", "output_file": "o.png", "scale": 2})
+     assert r.json() == {"success": True}
++
++
++# ============================================================
++# GET /version: fixed command, only the parsed version is returned
++# ============================================================
++
++FFMPEG_VERSION_OUTPUT = ("ffmpeg version 5.1.6-0+deb12u1 Copyright (c) 2000-2024 the FFmpeg developers\n"
++                         "built with gcc 12 (Debian 12.2.0-14)\nconfiguration: --prefix=/usr\n")
++
++
++def test_version_runs_fixed_command(worker, monkeypatch):
++    base, fake, _ = worker
++
++    def fake_run(cmd, **kwargs):
++        fake(cmd, **kwargs)
++        return subprocess.CompletedProcess(cmd, 0, stdout=FFMPEG_VERSION_OUTPUT, stderr="")
++
++    monkeypatch.setattr(ffmpeg_worker.subprocess, "run", fake_run)
++    r = requests.get(f"{base}/version?args=-i%20/etc/passwd", timeout=5)
++    assert r.status_code == 200
++    # only the version token, never the build configuration or the command
++    assert r.json() == {"success": True, "ffmpeg_version": "5.1.6-0+deb12u1"}
++    assert fake.commands == [["ffmpeg", "-hide_banner", "-version"]]
++    assert fake.kwargs["timeout"] == ffmpeg_worker.FFMPEG_TIMEOUT_S
++
++
++def test_version_unrecognised_output_is_generic_failure(worker):
++    """FakeFFmpeg's empty stdout cannot be parsed: generic error, no output."""
++    base, _, _ = worker
++    r = requests.get(f"{base}/version", timeout=5)
++    assert r.json() == {"success": False, "error": "FFmpeg operation failed"}
++
++
++@pytest.mark.parametrize("stdout, expected", [
++    (FFMPEG_VERSION_OUTPUT, "5.1.6-0+deb12u1"),
++    ("ffmpeg version n7.1 Copyright", "n7.1"),
++    ("ffmpeg version <script> x", None),
++    ("ffmpeg version " + "9" * 65, None),
++    ("something else", None),
++    ("", None),
++    (None, None),
++])
++def test_parse_ffmpeg_version(stdout, expected):
++    assert ffmpeg_worker.parse_ffmpeg_version(stdout) == expected

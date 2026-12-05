@@ -32,7 +32,7 @@ _To be filled in during the lab._
 
 | Exercise | Topic | Endpoint(s) | Status |
 |----------|-------|-------------|--------|
-| 1 | | | ⬜ To do |
+| 1 | AI context file: [AI_CONTEXT.md](AI_CONTEXT.md), [with/without context comparison](docs/ex01_context_comparison.md) | `GET /version` (test task) | ✅ Done |
 | 2 | | | ⬜ To do |
 | 3 | | | ⬜ To do |
 | 4 | | | ⬜ To do |
