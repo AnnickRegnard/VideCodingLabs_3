@@ -39,11 +39,8 @@ dist/
 # Not needed in any image; keeps the build context small (Ex 9, #15).
 # The Dockerfiles COPY explicit paths, so this does not change image contents.
 docs/
-s1_scripts/
 *.md
-requirements-s1.txt
-# Ex 10 attack script and bonus CI config: never needed inside an image
-attacks/
+# Bonus CI config: never needed inside an image
 .github/
 .pytest_cache/
 .coverage

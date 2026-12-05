@@ -1,5 +1,0 @@
-# Extra dependencies needed only by the legacy S1 scripts (s1_scripts/, exercise2.py).
-# Not installed in the API image (Ex 9, #3). For local use:
-#   pip install -r requirements.txt -r requirements-s1.txt
-matplotlib==3.11.2
-humanize==4.17.0

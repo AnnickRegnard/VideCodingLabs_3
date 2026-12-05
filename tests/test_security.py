@@ -1,6 +1,8 @@
 """Security regression tests for the Exercise 10 attacks.
 
-Each test names the attack number(s) from AI_ATTACKS.md that it guards.
+Each test guards against hostile input to the API or the FFmpeg worker
+(oversized uploads, decompression bombs, path traversal, argument injection
+and similar) and gives the attack number(s) it covers in its docstring or comments.
 
 Worker tests start the real FFmpegHandler on a free local port, in a thread,
 with SHARED_DATA_DIR pointing at a pytest tmp dir. ffmpeg is not installed in

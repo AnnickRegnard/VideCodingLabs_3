@@ -1,3 +1,0 @@
-videcodinglabs_2-api:latest  514225a41bb1  457MB
-videcodinglabs_2-ffmpeg:latest  85ddc2b8c6ef  809MB
-python:3.11-slim-bookworm  ef56ae98435c  198MB

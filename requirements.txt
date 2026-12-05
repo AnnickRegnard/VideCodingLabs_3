@@ -1,7 +1,6 @@
 # Dependencies installed in the API image (Dockerfile).
 # Versions pinned from `pip freeze` of the image built on 2026-12-05 so the
 # build is reproducible when graded (Ex 9, #13).
-# S1-only packages (matplotlib, humanize) live in requirements-s1.txt (Ex 9, #3).
 
 # S1 core, used by services/
 numpy==2.4.6
