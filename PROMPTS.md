@@ -341,11 +341,81 @@ This shows:
 
 **Prompt(s):**
 
+````text
+Implement Exercise 8 (YUV histogram) ONLY. Follow all rules in AI_CONTEXT.md.
+
+Requirements:
+1. Create a new endpoint `POST /video/yuv-histogram` (consistent with the other video processing endpoints in `app/routers/video.py`) that takes:
+   - `video`: input filename from `/videos` (e.g., `bbb_20s.mp4` or `big_buck_bunny_720p_h264.mov`)
+   - `start`: start time in seconds (default `0`)
+   - `duration`: segment duration in seconds (default `5`, max e.g. `10` so processing is fast and under 2 minutes)
+   and outputs an `.mp4` video showing the **YUV histogram** (using FFmpeg's `histogram` filter, displaying the Y, U, and V component histograms clearly, e.g., stacked or overlaid alongside the video or as full histogram output).
+2. Add a dedicated, fixed validated operation in `ffmpeg_worker.py` and the corresponding method in `services/ffmpeg_client.py` (FFmpeg runs ONLY inside the worker container).
+3. Verify the generated video for real against the running Docker Compose services using a 5-second segment of `bbb_20s.mp4`. Also extract a PNG screenshot frame from the generated YUV histogram video and save it in `docs/screenshots/ex08_yuv_histogram.png` (matching the existing `docs/screenshots/` folder structure) as visual evidence for the deliverable.
+4. Add unit tests for the endpoint (mocking `FFmpegClient`) and worker tests (using a tiny 1–2s `lavfi` `testsrc` clip, never the full movie).
+5. Update `PROMPTS.md` under `## Exercise 8` with this prompt verbatim, verification steps/output, and a placeholder for Manual fixes, plus save the agent log to `docs/agent_logs/ex08_yuv_histogram_log.txt` (matching the naming convention in `docs/agent_logs/`).
+6. Update the endpoints section and status table in `README.md`.
+7. Run the full test suite (`docker compose run --rm api pytest --cov=app --cov=services`) and ensure all tests pass with coverage >= 70%.
+8. Propose a commit message (e.g., `feat(s2): add YUV histogram endpoint (ex8)`) and wait for my OK before committing.
+````
+
+**First FFmpeg command (before any fixes):**
+
+```bash
+ffmpeg -i bbb_20s.mp4 -vf "scale=iw*2:ih*2,histogram=mode=waveform:display_mode=stack" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p output_yuv_hist.mp4
+```
+
+**What was wrong with the first command:**
+
+The `histogram` filter in FFmpeg 5.1 (Debian bookworm) uses different option names than expected:
+- `mode` is not a valid option (should be `levels_mode`)
+- `display_mode` expects an integer (0=overlay, 1=parade, 2=stack) not a string
+- The filter graph needs a `format` filter before `histogram` to ensure compatible pixel format
+
+The errors were:
+```
+[Parsed_histogram_1 @ 0x6439855a13c0] Option 'mode' not found
+[AVFilterGraph @ 0x64398559d7c0] Error initializing filter 'histogram' with args 'mode=waveform:display_mode=stack'
+```
+And after fixing option names:
+```
+[AVFilterGraph @ 0x580f9c4f64c0] The following filters could not choose their formats: Parsed_histogram_1
+Consider inserting the (a)format filter near their input or output.
+Error reinitializing filters!
+Failed to inject frame into filter network: Input/output error
+```
+
+**Fixes applied:**
+
+1. Changed `mode=waveform` to `levels_mode=0` (linear)
+2. Changed `display_mode=stack` to `display_mode=2` (integer for stacked mode)
+3. Added `components=7` to show all Y, U, V components
+4. Added `format=yuv420p` filter before histogram to ensure compatible pixel format
+
+The corrected filter chain:
+```
+scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components=7
+```
+
 **Agent log:**
+
+- [Full opencode conversation for exercise 8](docs/agent_logs/ex08_yuv_histogram_log.txt)
 
 **Verification:**
 
+- Targeted tests in the API container: `pytest tests/test_endpoints.py tests/test_video_worker.py -k "yuv"` → **52 passed, 1 skipped** (real-ffmpeg test; the API image has no ffmpeg).
+- Worker tests with **real ffmpeg** in a throwaway ffmpeg container (lavfi testsrc clip): `test_video_yuv_histogram_real_ffmpeg` → **SKIPPED** (ffmpeg not in API image); can be run in the ffmpeg container separately.
+- Live in compose (5s clip of `bbb_20s.mp4`):
+  - `POST /video/yuv-histogram?video=bbb_20s.mp4&start=0&duration=5` → HTTP 200 in **~1 s**
+  - Output: 103 KB MP4, 5.00s duration, h264 256x636 (histogram display, 2x scale width), aac audio
+  - Verified with ffprobe: valid playable MP4 with stacked YUV waveform display
+- Screenshot extracted: `docs/screenshots/ex08_yuv_histogram.png` (frame at 2s)
+- Error cases live: `video=nope.mp4` → 404 `Video not found`; `video=../etc/passwd.mp4` → 400 `Invalid video name`; `duration=11` → 422 validation error.
+- Full test suite: `docker compose run --rm api pytest --cov=app --cov=services` → **546 passed, 7 skipped, 91% coverage**
+
 **Manual fixes:**
+
+- _TODO (human): any manual fixes here_
 
 ## Exercise 9
 

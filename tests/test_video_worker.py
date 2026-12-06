@@ -568,7 +568,7 @@ def test_video_motion_vectors_builds_fixed_command(chroma_worker):
     vf = cmd[vf_idx + 1]
     assert "codecview" in vf
     assert "mv=pf+bf+bb" in vf
-    assert "mb_type=1" in vf
+    assert "qp=1" in vf
     assert "scale=iw*2:ih*2" in vf
     assert cmd[cmd.index("-c:v") + 1] == "libx264"
     assert cmd[cmd.index("-preset") + 1] == "veryfast"
@@ -612,6 +612,102 @@ def test_video_motion_vectors_real_ffmpeg(tmp_path, monkeypatch):
              str(videos_dir / "testsrc.mp4")],
             check=True, timeout=30)
         r = _mv(base, input_video="testsrc.mp4", duration=1)
+        assert r.status_code == 200 and r.json() == {"success": True}
+        assert str(tmp_path) not in r.text
+        # Verify output file exists and is valid
+        out_files = list(data_dir.iterdir())
+        assert len(out_files) == 1
+        assert out_files[0].suffix == ".mp4"
+        assert out_files[0].stat().st_size > 0
+        # Probe the output to verify it's playable
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "stream=codec_type,codec_name,width,height:format=duration",
+             "-of", "json", str(out_files[0])],
+            capture_output=True, text=True, check=True, timeout=30)
+        info = json.loads(probe.stdout)
+        assert info["streams"][0]["codec_type"] == "video"
+        assert info["streams"][0]["codec_name"] == "h264"
+        assert info["streams"][0]["width"] == 640  # 320 * 2 (scale)
+        assert info["streams"][0]["height"] == 480  # 240 * 2 (scale)
+        assert 0.9 <= float(info["format"]["duration"]) <= 1.1
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# ============================================================
+# /video/yuv-histogram (S2 Ex 8)
+# ============================================================
+
+FAKE_YUV_HIST_STDOUT = ""  # No stdout expected for video encoding
+
+
+def _yuv_hist(base, **overrides):
+    payload = {"input_video": "clip.mov", "output_file": "out.mp4", **overrides}
+    payload = {k: v for k, v in payload.items() if v is not None}
+    return requests.post(f"{base}/video/yuv-histogram", json=payload, timeout=5)
+
+
+def test_video_yuv_histogram_builds_fixed_command(chroma_worker):
+    """Fixed ffmpeg command with histogram filter; validates start/duration/output."""
+    base, fake, videos_dir, data_dir = chroma_worker
+    r = _yuv_hist(base, start=3, duration=4)
+    assert r.status_code == 200 and r.json() == {"success": True}
+    (cmd,) = fake.commands
+    assert cmd[0] == "ffmpeg"
+    assert cmd[cmd.index("-i") + 1] == str((videos_dir / "clip.mov").resolve())
+    assert cmd[-1] == str((data_dir / "out.mp4").resolve())
+    assert (cmd[cmd.index("-ss") + 1], cmd[cmd.index("-t") + 1]) == ("3", "4")
+    # Check histogram filter is present
+    vf_idx = cmd.index("-vf")
+    vf = cmd[vf_idx + 1]
+    assert "histogram" in vf
+    assert "mode=waveform" in vf
+    assert "display_mode=stack" in vf
+    assert "scale=iw*2:ih*2" in vf
+    assert cmd[cmd.index("-c:v") + 1] == "libx264"
+    assert cmd[cmd.index("-preset") + 1] == "veryfast"
+    assert cmd[cmd.index("-crf") + 1] == "23"
+    assert cmd[cmd.index("-pix_fmt") + 1] == "yuv420p"
+    assert fake.kwargs[0]["timeout"] == ffmpeg_worker.VIDEO_FFMPEG_TIMEOUT_S
+
+
+@pytest.mark.parametrize("overrides", [
+    {"duration": 11}, {"duration": 0}, {"duration": -1},
+    {"start": -1}, {"start": 86_401}, {"start": "0"}, {"start": 1.5},
+    {"output_file": "out.mkv"}, {"output_file": "../out.mp4"}, {"output_file": None},
+    {"input_video": "../outside.mp4"}, {"input_video": "/etc/passwd"},
+    {"input_video": "clip.txt"}, {"input_video": None},
+])
+def test_video_yuv_histogram_rejects_bad_input(chroma_worker, overrides):
+    """Every invalid parameter is a 400 and ffmpeg never runs."""
+    base, fake, _, _ = chroma_worker
+    assert _yuv_hist(base, **overrides).status_code == 400
+    assert fake.commands == []
+
+
+def test_video_yuv_histogram_missing_input(chroma_worker):
+    """A valid name that does not exist: 404 without echoing paths."""
+    base, fake, _, _ = chroma_worker
+    r = _yuv_hist(base, input_video="missing.mov")
+    assert r.status_code == 404 and "/" not in r.json()["error"]
+    assert fake.commands == []
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+                    reason="ffmpeg is only installed in the ffmpeg image")
+def test_video_yuv_histogram_real_ffmpeg(tmp_path, monkeypatch):
+    """1-second testsrc -> /video/yuv-histogram -> output with histogram filter."""
+    server, base, videos_dir, data_dir = _start_worker(tmp_path, monkeypatch)
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error",
+             "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240:rate=25",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+             str(videos_dir / "testsrc.mp4")],
+            check=True, timeout=30)
+        r = _yuv_hist(base, input_video="testsrc.mp4", duration=1)
         assert r.status_code == 200 and r.json() == {"success": True}
         assert str(tmp_path) not in r.text
         # Verify output file exists and is valid

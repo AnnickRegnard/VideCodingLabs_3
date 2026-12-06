@@ -260,6 +260,8 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._handle_video_tracks(data)
         elif path == "/video/motion-vectors":
             self._handle_video_motion_vectors(data)
+        elif path == "/video/yuv-histogram":
+            self._handle_video_yuv_histogram(data)
         elif path == "/video/bbb-container":
             self._handle_video_bbb_container(data)
         else:
@@ -675,6 +677,49 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
             "-ss", str(start), "-t", str(duration), "-i", input_path,
             "-vf", "scale=iw*2:ih*2,codecview=mv=pf+bf+bb:qp=1",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", "-write_tmcd", "0",
+            "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,
+        ]
+        self._send_result(self._run_ffmpeg(cmd, timeout=VIDEO_FFMPEG_TIMEOUT_S))
+
+    def _handle_video_yuv_histogram(self, data):
+        """Generate a video visualizing YUV histogram (S2 Ex 8).
+
+        Input: {"input_video": name in VIDEOS_DIR, "output_file": .mp4 name
+        in DATA_DIR, "start": int seconds (default 0), "duration": int seconds (default 5, max 10)}.
+        Uses the histogram filter to display Y, U, V component histograms.
+        """
+        start = self._int_param({"start": data.get("start", 0)}, "start",
+                                0, VIDEO_START_MAX_S)
+        if start is None:
+            return
+        duration = self._int_param({"duration": data.get("duration", 5)}, "duration",
+                                   1, 10)  # max 10 seconds for fast processing
+        if duration is None:
+            return
+        output_name = data.get("output_file")
+        if not isinstance(output_name, str) or not output_name.lower().endswith(".mp4"):
+            self._send_error(400, "output_file must end with .mp4")
+            return
+        input_path = safe_video_path(data.get("input_video"))
+        output_path = safe_path(output_name)
+        if input_path is None or output_path is None:
+            self._send_error(400, "File names must be plain names inside the video/shared directory")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+
+        # Use histogram filter to visualize YUV components
+        # display_mode=2 (stack), levels_mode=0 (linear), components=7 (Y+U+V)
+        # Need format filter before histogram to ensure compatible pixel format
+        # The filter graph: scale for visibility, format, then histogram
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
+            "-ss", str(start), "-t", str(duration), "-i", input_path,
+            "-vf", "scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components=7",
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart", "-write_tmcd", "0",

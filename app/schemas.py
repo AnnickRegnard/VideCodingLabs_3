@@ -210,3 +210,11 @@ class MotionVectorsResponse(BaseModel):
     start: int = Field(..., description="Segment start in seconds")
     duration: int = Field(..., description="Segment length in seconds")
     output_file: str = Field(..., description="Generated MP4 file name with macroblocks and motion vectors")
+
+
+class YUVHistogramResponse(BaseModel):
+    """Response for POST /video/yuv-histogram (S2 Ex 8)."""
+    filename: str = Field(..., description="Source video file name")
+    start: int = Field(..., description="Segment start in seconds")
+    duration: int = Field(..., description="Segment length in seconds")
+    output_file: str = Field(..., description="Generated MP4 file name with YUV histogram visualization")
