@@ -202,3 +202,11 @@ class VideoTracksResponse(BaseModel):
     filename: str = Field(..., description="Source video file name")
     track_count: int = Field(..., description="Total number of streams/tracks")
     tracks: List[TrackInfo] = Field(..., description="List of tracks with index, type, codec")
+
+
+class MotionVectorsResponse(BaseModel):
+    """Response for POST /video/motion-vectors (S2 Ex 7)."""
+    filename: str = Field(..., description="Source video file name")
+    start: int = Field(..., description="Segment start in seconds")
+    duration: int = Field(..., description="Segment length in seconds")
+    output_file: str = Field(..., description="Generated MP4 file name with macroblocks and motion vectors")

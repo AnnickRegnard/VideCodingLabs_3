@@ -21,7 +21,7 @@ from starlette.background import BackgroundTask
 from app.errors import public_error
 from app.limits import image_job
 from app.schemas import (ChromaCompareResponse, ChromaModeResult, VideoInfoResponse,
-                         VideoListResponse, VideoTracksResponse)
+                         VideoListResponse, VideoTracksResponse, MotionVectorsResponse)
 from services.ffmpeg_client import get_ffmpeg_client, list_videos, resolve_video
 from services.video_info import summarize_probe
 
@@ -295,6 +295,49 @@ def video_tracks(
     except Exception as e:
         raise public_error(502, "Video tracks failed", e)
     return VideoTracksResponse(filename=source.name, **tracks_data)
+
+
+# ============================================================
+# S2 Ex 7: macroblocks and motion vectors
+# ============================================================
+
+# Max duration for motion vectors (keep it fast)
+MV_DURATION_MAX_S = 10
+
+
+@router.post(
+    "/motion-vectors",
+    response_class=FileResponse,
+    responses={200: {"content": {"video/mp4": {}},
+                     "description": "MP4 with macroblocks and motion vectors visualization"}},
+)
+@image_job
+def video_motion_vectors(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+    start: int = Query(0, ge=0, le=START_MAX_S, description="Start time in seconds"),
+    duration: int = Query(5, ge=1, le=MV_DURATION_MAX_S,
+                          description="Segment length in seconds (max 10)"),
+) -> FileResponse:
+    """Generate a video visualizing macroblocks and motion vectors.
+
+    The segment [start, start + duration) is processed with the codecview filter
+    to show macroblock boundaries and motion vectors (forward/backward for P/B frames).
+    The output is scaled 2x for better visibility and returned as an MP4 download.
+    The temporary file is deleted after it has been sent.
+    """
+    source = _source_video(video)
+    try:
+        output_path = get_ffmpeg_client().motion_vectors_video(source.name, start, duration)
+    except Exception as e:
+        raise public_error(502, "Video motion vectors failed", e)
+
+    return FileResponse(
+        output_path,
+        media_type="video/mp4",
+        filename=f"{source.stem}_mv_{start}s_{duration}s.mp4",
+        background=BackgroundTask(_remove_file, output_path),
+    )
 
 
 # ============================================================

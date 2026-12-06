@@ -462,6 +462,44 @@ class FFmpegClient:
             raise RuntimeError("FFmpeg /video/tracks returned invalid data")
         return {"track_count": track_count, "tracks": tracks}
 
+    def motion_vectors_video(self, video: str, start: int = 0, duration: int = 5) -> Path:
+        """Generate a video visualizing macroblocks and motion vectors (S2 Ex 7).
+
+        Calls the worker's fixed /video/motion-vectors operation.
+        The output MP4 is written to the shared data dir under a uuid name;
+        the caller must delete the returned file when done. On failure no file is left.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        output_filename = f"video_mv_{uuid.uuid4().hex}.mp4"
+        output_path = self.shared_data_dir / output_filename
+        try:
+            response = requests.post(
+                f"{self.base_url}/video/motion-vectors",
+                json={"input_video": video, "output_file": output_filename,
+                      "start": start, "duration": duration},
+                timeout=self.VIDEO_HTTP_TIMEOUT_S,
+            )
+            try:
+                result = response.json()
+            except ValueError:
+                result = {}
+            if response.status_code != 200 or not result.get("success"):
+                raise RuntimeError(f"FFmpeg /video/motion-vectors failed: HTTP "
+                                   f"{response.status_code} {result.get('error')}")
+            if not output_path.is_file() or output_path.stat().st_size == 0:
+                raise RuntimeError("FFmpeg /video/motion-vectors produced no output")
+            return output_path
+        except requests.RequestException as e:
+            self._cleanup(output_filename)
+            raise RuntimeError(f"FFmpeg worker /video/motion-vectors unreachable: {e}") from e
+        except Exception:
+            self._cleanup(output_filename)
+            raise
+
     # The worker only offers fixed operations (Ex 10, A): the client sends
     # file names and numbers, never ffmpeg arguments.
     J2K_LEVEL_MAX = 100_000   # must match J2K_LEVEL_MAX in ffmpeg_worker.py

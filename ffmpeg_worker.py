@@ -258,6 +258,8 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._handle_video_probe(data)
         elif path == "/video/tracks":
             self._handle_video_tracks(data)
+        elif path == "/video/motion-vectors":
+            self._handle_video_motion_vectors(data)
         elif path == "/video/bbb-container":
             self._handle_video_bbb_container(data)
         else:
@@ -636,6 +638,49 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             if isinstance(index, int) and isinstance(codec_type, str) and isinstance(codec_name, str):
                 tracks.append({"index": index, "type": codec_type, "codec": codec_name})
         self._send_json({"success": True, "track_count": len(tracks), "tracks": tracks})
+
+    def _handle_video_motion_vectors(self, data):
+        """Generate a video visualizing macroblocks and motion vectors (S2 Ex 7).
+
+        Input: {"input_video": name in VIDEOS_DIR, "output_file": .mp4 name
+        in DATA_DIR, "start": int seconds (default 0), "duration": int seconds (default 5, max 10)}.
+        Uses the codecview filter to show macroblocks and motion vectors.
+        """
+        start = self._int_param({"start": data.get("start", 0)}, "start",
+                                0, VIDEO_START_MAX_S)
+        if start is None:
+            return
+        duration = self._int_param({"duration": data.get("duration", 5)}, "duration",
+                                   1, 10)  # max 10 seconds for fast processing
+        if duration is None:
+            return
+        output_name = data.get("output_file")
+        if not isinstance(output_name, str) or not output_name.lower().endswith(".mp4"):
+            self._send_error(400, "output_file must end with .mp4")
+            return
+        input_path = safe_video_path(data.get("input_video"))
+        output_path = safe_path(output_name)
+        if input_path is None or output_path is None:
+            self._send_error(400, "File names must be plain names inside the video/shared directory")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+
+        # Use codecview filter to visualize macroblocks and motion vectors
+        # mv=pf+bf+bb shows motion vectors for P-frames (pf), forward B-frames (bf), backward B-frames (bb)
+        # qp=1 shows quantization parameters (macroblock-level quality)
+        # The filter graph: scale to make vectors more visible, then codecview
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
+            "-ss", str(start), "-t", str(duration), "-i", input_path,
+            "-vf", "scale=iw*2:ih*2,codecview=mv=pf+bf+bb:qp=1",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", "-write_tmcd", "0",
+            "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,
+        ]
+        self._send_result(self._run_ffmpeg(cmd, timeout=VIDEO_FFMPEG_TIMEOUT_S))
 
     def _handle_video_bbb_container(self, data):
         """Cut 20 s of a source video and package video + 3 audio tracks (S2 Ex 5).

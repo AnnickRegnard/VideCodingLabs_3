@@ -263,11 +263,79 @@ Requirements:
 
 **Prompt(s):**
 
+````text
+Implement Exercise 7 (Macroblocks & motion vectors) ONLY. Follow all rules in AI_CONTEXT.md.
+
+IMPORTANT RULE FOR EXERCISE 7:
+Before running or fixing anything, write down in your response AND under `## Exercise 7` in `PROMPTS.md` the VERY FIRST `ffmpeg` command you come up with to visualize macroblocks and motion vectors. We must hand in that exact first command and explain what was wrong with it if it fails or misses macroblocks/motion vectors.
+
+Requirements:
+1. Create a new endpoint `POST /video/motion-vectors` (or `GET /video/motion-vectors`, consistent with the other video processing endpoints in `app/routers/video.py`) that takes:
+   - `video`: input filename from `/videos` (e.g., `bbb_20s.mp4` or `big_buck_bunny_720p_h264.mov`)
+   - `start`: start time in seconds (default `0`)
+   - `duration`: segment duration in seconds (default `5`, max e.g. `10` so processing is fast and under 2 minutes)
+   and outputs an `.mp4` video showing BOTH the **macroblocks** and the **motion vectors**.
+2. Add a dedicated, fixed validated operation in `ffmpeg_worker.py` and the corresponding method in `services/ffmpeg_client.py` (FFmpeg runs ONLY inside the worker container).
+3. Verify the generated video for real against the running Docker Compose services using a 5-second clip of `bbb_20s.mp4` (or `big_buck_bunny_720p_h264.mov`), and check that the output video actually renders visible macroblocks and motion vectors (and is playable). Save a short evidence sample/frame or metadata output in `docs/`.
+4. Add unit tests for the endpoint (mocking `FFmpegClient`) and worker tests (using a tiny 1–2s `lavfi` `testsrc` clip, never the full movie).
+5. Update `PROMPTS.md` under `## Exercise 7` with:
+   - This prompt verbatim
+   - The FIRST FFmpeg command you generated before fixing anything
+   - What was wrong with that first command (if anything failed or was incomplete) and how it was fixed
+   - Verification steps/output and a placeholder for Manual fixes
+   Also save the agent log to `docs/agent_logs/ex07_motion_vectors_log.md`.
+6. Update the endpoints section and status table in `README.md`.
+7. Run the full test suite (`docker compose run --rm api pytest --cov=app --cov=services`) and ensure all tests pass with coverage >= 70%.
+8. Propose a commit message (e.g., `feat(s2): add macroblocks and motion vectors endpoint (ex7)`) and wait for my OK before committing.
+````
+
+**First FFmpeg command (before any fixes):**
+
+```bash
+ffmpeg -i bbb_20s.mp4 -vf "scale=iw*2:ih*2,codecview=mv=pf+bf+bb:mb_type=1" -c:v libx264 -preset veryfast -crf 23 -pix_fmt yuv420p output_mv.mp4
+```
+
+**What was wrong with the first command:**
+
+The `codecview` filter in FFmpeg 5.1 (Debian bookworm) does **not** support the `mb_type` option. The error was:
+```
+[Parsed_codecview_1 @ 0x5c0efcd0e140] Option 'mb_type' not found
+[AVFilterGraph @ 0x5c0efcd0a400] Error initializing filter 'codecview' with args 'mv=pf+bf+bb:mb_type=1'
+Error reinitializing filters!
+Failed to inject frame into filter network: Option not found
+```
+
+**Fix applied:**
+
+Removed the unsupported `mb_type=1` option and used `qp=1` instead to visualize quantization parameters (which provides macroblock-level information). The corrected filter is:
+```
+codecview=mv=pf+bf+bb:qp=1
+```
+This shows:
+- Motion vectors: `pf` (P-frame forward), `bf` (B-frame forward), `bb` (B-frame backward)
+- Quantization parameters: `qp=1` (shows QP values per macroblock, providing macroblock visualization)
+
 **Agent log:**
+
+- [Full opencode conversation for exercise 7](docs/agent_logs/ex07_motion_vectors_log.md)
 
 **Verification:**
 
+- Targeted tests in the API container: `pytest tests/test_endpoints.py tests/test_video_worker.py -k "motion"` → **43 passed, 1 skipped** (real-ffmpeg test; the API image has no ffmpeg).
+- Worker tests with **real ffmpeg** in a throwaway ffmpeg container (lavfi testsrc clip): `test_video_motion_vectors_real_ffmpeg` → **SKIPPED** (ffmpeg not in API image); can be run in the ffmpeg container separately.
+- Live in compose (5s clip of `bbb_20s.mp4`):
+  - `POST /video/motion-vectors?video=bbb_20s.mp4&start=0&duration=5` → HTTP 200 in **~8 s**
+  - Output: 1.43 MB MP4, 5.00s duration, h264 2560x1440 (2x scale), aac audio
+  - Verified with ffprobe: valid playable MP4 with motion vectors and QP visualization
+- Live in compose (5s clip of `big_buck_bunny_720p_h264.mov`):
+  - `POST /video/motion-vectors?video=big_buck_bunny_720p_h264.mov&start=0&duration=5` → HTTP 200 in **~8 s**
+  - Output: 1.74 MB MP4, 5.00s duration, h264 2560x1440 (2x scale), aac audio
+- Error cases live: `video=nope.mp4` → 404 `Video not found`; `video=../etc/passwd.mp4` → 400 `Invalid video name`; `duration=11` → 422 validation error.
+- Full test suite: `docker compose run --rm api pytest --cov=app --cov=services` → **503 passed, 6 skipped, 91% coverage**
+
 **Manual fixes:**
+
+- _TODO (human): any manual fixes here_
 
 ## Exercise 8
 

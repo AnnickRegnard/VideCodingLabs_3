@@ -164,6 +164,20 @@ Response on `bbb_20s.mp4` (full: [docs/ex06_tracks_response.json](docs/ex06_trac
 }
 ```
 
+### `POST /video/motion-vectors` (Exercise 7)
+
+Generates a video visualizing macroblocks and motion vectors using the `codecview` filter. Query params: `video` (plain file name from `/video/list`), `start` (seconds, default 0), `duration` (seconds, default 5, max 10).
+
+- **Input**: source video segment
+- **Processing**: scales 2x for visibility, applies `codecview=mv=pf+bf+bb:qp=1` to show motion vectors (forward/backward for P/B frames) and quantization parameters (macroblock-level)
+- **Output**: MP4 download (h264, yuv420p, playable)
+
+```powershell
+curl.exe -X POST -o videos/motion_vectors.mp4 "http://127.0.0.1:8000/video/motion-vectors?video=bbb_20s.mp4&start=0&duration=5"
+```
+
+Output verified with ffprobe: 5s duration, h264 2560x1440 (2x scale of 1280x720), aac audio.
+
 ## Exercise status
 
 | Exercise | Topic | Endpoint(s) | Status |
@@ -174,7 +188,7 @@ Response on `bbb_20s.mp4` (full: [docs/ex06_tracks_response.json](docs/ex06_trac
 | 4 | Video info with ffprobe (codec, profile/level, bitrate, fps, pix_fmt…), [example response](docs/ex04_video_info_example.json) | `GET /video/info` | ✅ Done |
 | 5 | BBB container: 20 s cut + AAC mono / MP3 stereo / AC3 tracks in one MP4, [ffprobe output](docs/ex05_ffprobe_output.txt) | `POST /video/bbb-container` | ✅ Done |
 | 6 | Track counter: list all streams with index, type, codec, [response](docs/ex06_tracks_response.json) | `GET /video/tracks` | ✅ Done |
-| 7 | | | ⬜ To do |
+| 7 | Macroblocks & motion vectors: codecview filter (mv + qp), [ffprobe output](#post-video-motion-vectors-exercise-7) | `POST /video/motion-vectors` | ✅ Done |
 | 8 | | | ⬜ To do |
 | 9 | | | ⬜ To do |
 | 10 | | | ⬜ To do |

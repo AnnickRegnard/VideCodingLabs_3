@@ -1347,3 +1347,147 @@ def test_ffmpeg_client_bbb_container_unreachable(tmp_path):
                side_effect=real_requests.ConnectionError("down")):
         with pytest.raises(RuntimeError):
             fc.bbb_container("clip.mp4")
+
+
+# ============================================================
+# S2 Ex 7: POST /video/motion-vectors
+# ============================================================
+
+FAKE_MV_OUTPUT = b"fake motion vectors mp4"
+
+
+def _fake_output_mv(data_dir, content=FAKE_MV_OUTPUT):
+    """Stand-in for the worker's output file in the shared dir."""
+    out = data_dir / "video_mv_test.mp4"
+    out.write_bytes(content)
+    return out
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_motion_vectors_success(mock_get_client, videos):
+    """The worker output is returned as an MP4 download and deleted afterwards."""
+    _, data_dir = videos
+    out = _fake_output_mv(data_dir)
+    mock_get_client.return_value.motion_vectors_video.return_value = out
+    response = client.post("/video/motion-vectors",
+                           params={"video": "clip.mp4", "start": 2, "duration": 3})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    assert 'filename="clip_mv_2s_3s.mp4"' in response.headers["content-disposition"]
+    assert response.content == FAKE_MV_OUTPUT
+    mock_get_client.return_value.motion_vectors_video.assert_called_once_with("clip.mp4", 2, 3)
+    assert not out.exists()   # background task removed the temp file
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_motion_vectors_defaults(mock_get_client, videos):
+    """start and duration default to 0 and 5 seconds."""
+    _, data_dir = videos
+    out = _fake_output_mv(data_dir)
+    mock_get_client.return_value.motion_vectors_video.return_value = out
+    response = client.post("/video/motion-vectors", params={"video": "clip.mp4"})
+    assert response.status_code == 200
+    mock_get_client.return_value.motion_vectors_video.assert_called_once_with("clip.mp4", 0, 5)
+
+
+@pytest.mark.parametrize("params,status", [
+    ({"duration": 11}, 422),               # longer than 10 s
+    ({"duration": 0}, 422),
+    ({"duration": -1}, 422),
+    ({"start": -1}, 422),
+    ({"start": 86_401}, 422),
+    ({"start": "abc"}, 422),
+    ({"start": 1.5}, 422),
+])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_motion_vectors_invalid_params(mock_get_client, params, status, videos):
+    """Invalid times: 422 and the worker is never called."""
+    response = client.post("/video/motion-vectors", params={"video": "clip.mp4", **params})
+    assert response.status_code == status
+    mock_get_client.return_value.motion_vectors_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_motion_vectors_unknown_video(mock_get_client, videos):
+    """A valid name that does not exist in /videos: 404."""
+    response = client.post("/video/motion-vectors",
+                           params={"video": "missing.mp4", "duration": 3})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Video not found"}
+    mock_get_client.return_value.motion_vectors_video.assert_not_called()
+
+
+@pytest.mark.parametrize("name", [
+    "../secret.mp4", "..", ".", "/etc/passwd", "/videos/clip.mp4",
+    "sub/clip.mp4", "..\\secret.mp4", "notes.txt", "clip.mp4\x00.txt", "",
+])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_motion_vectors_path_tricks(mock_get_client, name, videos):
+    """Only plain video names inside /videos are accepted."""
+    response = client.post("/video/motion-vectors", params={"video": name, "duration": 3})
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid video name"}
+    mock_get_client.return_value.motion_vectors_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_motion_vectors_worker_failure_is_generic(mock_get_client, videos):
+    """Worker failure: 502 with a fixed message, no internal details."""
+    mock_get_client.return_value.motion_vectors_video.side_effect = RuntimeError(
+        "FFmpeg /video/motion-vectors failed: HTTP 500 /data/video_mv_x.mp4")
+    response = client.post("/video/motion-vectors", params={"video": "clip.mp4", "duration": 3})
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Video motion vectors failed"}
+
+
+def test_ffmpeg_client_motion_vectors_video_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).motion_vectors_video("clip.mp4")
+
+
+@pytest.mark.parametrize("status,body,write_output,ok", [
+    (200, {"success": True}, True, True),
+    (200, {"success": False}, False, False),
+    (400, {"success": False, "error": "Input video not found"}, False, False),
+    (200, {"success": True}, False, False),       # success but no output file
+])
+def test_ffmpeg_client_motion_vectors_video_calls_worker(tmp_path, status, body, write_output, ok):
+    """The client sends only names and numbers; on failure no file is left."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/motion-vectors"
+        assert json["input_video"] == "clip.mp4"
+        assert json["start"] == 2
+        assert json["duration"] == 3
+        assert timeout == FFmpegClient.VIDEO_HTTP_TIMEOUT_S
+        assert json["output_file"].endswith(".mp4") and "/" not in json["output_file"]
+        if write_output:
+            (tmp_path / json["output_file"]).write_bytes(b"mp4")
+        response = MagicMock(status_code=status)
+        response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if ok:
+            out = fc.motion_vectors_video("clip.mp4", 2, 3)
+            assert out.read_bytes() == b"mp4" and out.parent == tmp_path
+        else:
+            with pytest.raises(RuntimeError):
+                fc.motion_vectors_video("clip.mp4", 2, 3)
+            assert list(tmp_path.iterdir()) == []
+
+
+def test_ffmpeg_client_motion_vectors_video_unreachable(tmp_path):
+    """Connection errors become RuntimeError."""
+    import requests as real_requests
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+    with patch("services.ffmpeg_client.requests.post",
+               side_effect=real_requests.ConnectionError("down")):
+        with pytest.raises(RuntimeError):
+            fc.motion_vectors_video("clip.mp4")
