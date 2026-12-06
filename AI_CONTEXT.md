@@ -12,7 +12,7 @@ does **today**. Where something is a rule for new work, it says so.
 - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-to-yuv`,
   `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encode`, `POST /battle`,
   `GET /version`, `GET /video/list`, `POST /video/resolution`, `POST /video/chroma`,
-  `POST /video/chroma/compare`, `GET /video/info`.
+  `POST /video/chroma/compare`, `GET /video/info`, `POST /video/bbb-container`.
 - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`, `errors.py`),
   `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py`, `tests/`.
 
@@ -52,6 +52,7 @@ exactly the files it created, and the router returns the result.
     fixed ffprobe of the output; returns pix_fmt/size/frames/duration (section 5)
   - `/video/probe` – `input_video` from `/videos`; fixed `ffprobe -show_format -show_streams`
     JSON, returned as `{"probe": {"format", "streams"}}` without `format.filename` (section 5)
+  - `/video/bbb-container` – `input_video`, `start`; 20 s cut + 3 audio tracks in one `.mp4` (section 5)
 - Every file name goes through `safe_path()`: plain names only, resolved inside
   `DATA_DIR`, symlink escapes rejected. The output extension is fixed by the operation.
 - Every command gets `-protocol_whitelist file -max_pixels 25000000`; image
@@ -110,6 +111,11 @@ so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
   timeout 30 s. `GET /video/info` summarises it with the pure functions in
   `services/video_info.py` (`summarize_probe`, `streams_of`; missing values → null).
   Reuse this operation for anything that only needs stream/format metadata.
+- Worker `/video/bbb-container` (S2 Ex 5): ffprobe of the source (start + 20 ≤ duration,
+  audio required), then fixed steps: x264 cut (no audio), AAC mono / MP3 stereo 96k / AC3
+  (`BBB_AUDIO_TRACKS`), stream-copy mux. Temp files `bbb_<uuid>_*` in `/data`, always
+  deleted. Track names go in `handler_name` (ffmpeg 5.1's mp4 muxer drops `title`).
+  Client HTTP timeout 300 s; the API checks start/audio first via `probe_video`.
 
 ## 6. Testing
 

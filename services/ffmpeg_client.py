@@ -202,6 +202,50 @@ class FFmpegClient:
             self._cleanup(output_filename)
             raise
 
+    # The worker's /video/bbb-container runs up to 5 ffmpeg/ffprobe steps
+    # (worst case ~225 s, BBB_* constants in ffmpeg_worker.py); wait longer
+    BBB_HTTP_TIMEOUT_S = 300
+
+    def bbb_container(self, video: str, start: int = 0) -> Path:
+        """20 s cut of a source video packaged with 3 audio tracks (S2 Ex 5).
+
+        Calls the worker's fixed /video/bbb-container operation: video cut
+        with x264, audio exported as AAC mono, MP3 stereo 96k and AC3, all
+        muxed into one MP4 (stream copy). The worker deletes its intermediate
+        files. Returns the output MP4 in the shared data dir (the caller must
+        delete it); on failure no file is left.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        output_filename = f"video_bbb_{uuid.uuid4().hex}.mp4"
+        output_path = self.shared_data_dir / output_filename
+        try:
+            response = requests.post(
+                f"{self.base_url}/video/bbb-container",
+                json={"input_video": video, "output_file": output_filename,
+                      "start": start},
+                timeout=self.BBB_HTTP_TIMEOUT_S,
+            )
+            try:
+                result = response.json()
+            except ValueError:
+                result = {}
+            if response.status_code != 200 or not result.get("success"):
+                raise RuntimeError(f"FFmpeg /video/bbb-container failed: HTTP "
+                                   f"{response.status_code} {result.get('error')}")
+            if not output_path.is_file() or output_path.stat().st_size == 0:
+                raise RuntimeError("FFmpeg /video/bbb-container produced no output")
+            return output_path
+        except requests.RequestException as e:
+            self._cleanup(output_filename)
+            raise RuntimeError(f"FFmpeg worker /video/bbb-container unreachable: {e}") from e
+        except Exception:
+            self._cleanup(output_filename)
+            raise
+
     def _save_temp_image(self, img_array: np.ndarray, prefix: str = "input") -> str:
         """Save image array to shared data directory, return filename."""
         filename = f"{prefix}_{uuid.uuid4().hex}.png"

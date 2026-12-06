@@ -5,6 +5,7 @@ POST /video/resolution  re-encode a segment of a video at another resolution (Ex
 POST /video/chroma      re-encode a segment with 4:4:4 / 4:2:2 / 4:2:0 chroma (Ex 3)
 POST /video/chroma/compare  sizes of the same segment in the three modes (Ex 3)
 GET  /video/info        codec, profile/level, bitrate, fps, pix_fmt... via ffprobe (Ex 4)
+POST /video/bbb-container  20 s cut + AAC mono / MP3 stereo / AC3 tracks in one MP4 (Ex 5)
 
 Source videos are referenced by plain file name only and resolved inside
 /videos (mounted read-only). FFmpeg runs only in the worker.
@@ -272,3 +273,67 @@ def video_info(
     except Exception as e:
         raise public_error(502, "Video probe failed", e)
     return VideoInfoResponse(file=source.name, **summarize_probe(probe))
+
+
+# ============================================================
+# S2 Ex 5: the BBB container (video + 3 audio tracks)
+# ============================================================
+
+# Must match BBB_CUT_S in ffmpeg_worker.py
+BBB_CUT_S = 20
+
+
+@router.post(
+    "/bbb-container",
+    response_class=FileResponse,
+    responses={200: {"content": {"video/mp4": {}},
+                     "description": "MP4 with 1 video + 3 audio tracks (AAC mono, "
+                                    "MP3 stereo 96k, AC3)"}},
+)
+@image_job
+def bbb_container(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+    start: int = Query(0, ge=0, le=START_MAX_S,
+                       description="Start of the 20 s cut in seconds "
+                                   "(start + 20 must not exceed the video duration)"),
+):
+    """Cut 20 s of a video and package it with three audio tracks in one MP4.
+
+    The worker (fixed commands, see /video/bbb-container in ffmpeg_worker.py):
+    a) cuts [start, start + 20 s) and re-encodes the video with x264 veryfast
+    (exact cut, no audio); b) exports the audio of the same 20 s as AAC mono
+    96k, MP3 stereo 96k and AC3; c) muxes the video and the three audio files
+    into one MP4 with stream copy, a name per audio track and only the first
+    audio track as default. Returned as a download; every temporary file is
+    deleted.
+    """
+    source = _source_video(video)
+    client = get_ffmpeg_client()
+
+    # Check the range and the audio before the long job (the worker checks
+    # both again); the duration comes from the existing probe operation
+    try:
+        summary = summarize_probe(client.probe_video(source.name))
+    except Exception as e:
+        raise public_error(502, "Video probe failed", e)
+    duration = summary["container"]["duration_s"]
+    if duration is None:
+        raise public_error(502, "Video probe failed", RuntimeError("no duration"))
+    if start + BBB_CUT_S > duration:
+        raise HTTPException(400, f"start + {BBB_CUT_S} s must not exceed the video "
+                                 f"duration ({duration:.1f} s)")
+    if not summary["audio"]:
+        raise HTTPException(400, "The video has no audio track")
+
+    try:
+        output_path = client.bbb_container(source.name, start)
+    except Exception as e:
+        raise public_error(502, "Video processing failed", e)
+
+    return FileResponse(
+        output_path,
+        media_type="video/mp4",
+        filename=f"{source.stem}_{start}s_20s_4tracks.mp4",
+        background=BackgroundTask(_remove_file, output_path),
+    )

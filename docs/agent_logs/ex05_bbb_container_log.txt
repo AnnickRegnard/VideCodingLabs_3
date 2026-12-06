@@ -1,0 +1,959 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~\Documents\VideoCoding\Lab3\VideCodingLabs_3
+
+
+❯ /clear                                                                        
+
+❯ Exercise 5 of the S2 lab: The BBB container. Statement: "Cut BBB into a 20    
+  seconds video. Export its audio as AAC mono, as MP3 stereo with a lower       
+  bitrate, and as AC3. Package the video + the 3 audio tracks in a single .mp4  
+  with FFmpeg." Deliver: endpoint + ffprobe output of the final MP4 showing 4   
+  tracks. Follow AI_CONTEXT.md and reuse the /videos plumbing.                  
+                                                                                
+  1. First check the source audio with the existing probe operation (codec,     
+  channels, bitrate), so "MP3 with a lower bitrate" is really lower than the    
+  source. Tell me the values.                                                   
+  2. New fixed worker operation, done in clear steps that mirror the statement  
+  (each a fixed ffmpeg command, all files on the shared volume with unique      
+  names, cleaned up at the end):                                                
+     a) cut: 20 s from a start time (default 0, validated so start + 20 ≤ video 
+  duration), video re-encoded with libx264 preset veryfast for an exact cut,    
+  no audio                                                                      
+     b) export audio from the same 20 s into three files: AAC mono (-ac 1, e.g. 
+  96k), MP3 stereo (libmp3lame, -ac 2, bitrate lower than the source, e.g.      
+  96k), AC3 (e.g. 192k)                                                         
+     c) package: mux the cut video + the 3 audio files into one MP4 with -map,  
+  stream copy (no re-encoding), add a title per audio track ("AAC mono", "MP3   
+  stereo 96k", "AC3"), only the first audio track marked default, and -movflags 
+  +faststart.                                                                   
+     Check that the MP4 muxer accepts MP3 and AC3 in this ffmpeg build; if not, 
+  tell me before working around it.                                             
+  3. API: POST /video/bbb-container?video=<name>&start=<s> returning the final  
+  MP4 as a download, temp files deleted afterwards.                             
+  4. Tests: API tests with the client mocked (success, start out of range,      
+  unknown video), and a worker test on a 2-second lavfi testsrc + sine-audio    
+  clip that checks the output has exactly 4 streams (1 video + 3 audio with the 
+  right codecs and channel counts).                                             
+  5. Verify for real in compose: call the endpoint on                           
+  big_buck_bunny_720p_h264.mov and save the result on the host as               
+  videos/bbb_20s.mp4 (e.g. curl.exe -o). Then run ffprobe on it in the worker   
+  and save the output to docs/ex05_ffprobe_output.txt: first the normal ffprobe 
+  -hide_banner output (the stream list readable by a human), then a short       
+  -show_entries                                                                 
+  stream=index,codec_type,codec_name,channels,bit_rate:stream_tags=title -of    
+  compact summary. Also call GET /video/info on bbb_20s.mp4 and confirm         
+  duration ≈ 20 s and 4 streams.                                                
+  6. Log my prompt in PROMPTS.md → Exercise 5 (with the agent-log link), add    
+  the endpoint with a curl.exe example to the README, update the status table,  
+  run the full test suite once, and propose the commit "feat(s2-ex5): BBB 20 s  
+  container with video + 3 audio tracks". Wait for my OK.                       
+                                                                                
+  Time budget: a few minutes. If any single command would take more than ~2     
+  minutes, stop and tell me.                                                    
+
+  Read 2 files, ran 5 shell commands (ctrl+o to expand)
+
+● Step 1: probe the source audio, and check the MP4 muxer accepts MP3/AC3.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Source audio: AAC LC, 5.1 (6 ch), 48 kHz, 437.6 kb/s → MP3 stereo 96k is
+  clearly lower. The MP4 muxer in this build accepts MP3 and AC3 (test mux above
+  worked). Now the tests' patterns:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Both checks pass. Now writing the worker operation.
+
+  Searched for 1 pattern, listed 1 directory, ran 1 shell command (ctrl+o to expand)
+
+● I'll apply the same patch using the py launcher.
+
+● Bash(py - <<'EOF'
+      p = "ffmpeg_worker.py"…)
+  ⎿  warning: in the working copy of 'ffmpeg_worker.py', LF will be replace
+     d by CRLF the next time Git touches it
+      ffmpeg_worker.py | 151 ++++++++++++++++++++++++++++++++++++++++++++++
+     … +2 lines (ctrl+o to expand)
+  ⎿  Updated ffmpeg_worker.py +151
+      14  import tempfile
+      15  import time
+      16  import os
+      17 +import uuid                                                    
+      18  import shutil
+      19  from http.server import ThreadingHTTPServer, BaseHTTPRequestHan
+          dler
+      20  from urllib.parse import urlparse, parse_qs
+     ...
+       95  # timeout. Its JSON is returned (without the file path) for th
+           e API to parse.
+       96  VIDEO_PROBE_TIMEOUT_S = 15
+       97 
+       98 +# POST /video/bbb-container (S2 Ex 5): a 20 s cut of the sourc
+          +e packaged as                                                 
+       99 +# one MP4 with the video + three audio tracks. Each step is a 
+          +fixed command:                                                
+      100 +# (a) cut the video (re-encoded for an exact cut, no audio), (
+          +b) export the                                                 
+      101 +# audio of the same 20 s three times, (c) mux everything with 
+          +stream copy.                                                  
+      102 +BBB_CUT_S = 20                                                
+      103 +# (temp file suffix, encoder options, track title). Source aud
+          +io of BBB is                                                  
+      104 +# AAC LC 5.1 at ~438 kb/s, so MP3 stereo 96k is a clearly lowe
+          +r bitrate.                                                    
+      105 +# AC3 keeps the source channel layout (5.1 for BBB); 384k is t
+          +he usual                                                      
+      106 +# DVD bitrate for 5.1 AC3 (192k would be only 32 kb/s per chan
+          +nel).                                                         
+      107 +BBB_AUDIO_TRACKS = (                                          
+      108 +    (".m4a", ["-c:a", "aac", "-ac", "1", "-b:a", "96k"], "AAC 
+          +mono"),                                                       
+      109 +    (".mp3", ["-c:a", "libmp3lame", "-ac", "2", "-b:a", "96k"]
+          +, "MP3 stereo 96k"),                                          
+      110 +    (".ac3", ["-c:a", "ac3", "-b:a", "384k"], "AC3"),         
+      111 +)                                                             
+      112 +# Audio-only encodes and the stream-copy mux of 20 s take a fe
+          +w seconds;                                                    
+      113 +# the video cut uses VIDEO_FFMPEG_TIMEOUT_S. Worst case for th
+          +e whole                                                       
+      114 +# operation: 15 + 90 + 3 x 30 + 30 = 225 s (the API client wai
+          +ts longer).                                                   
+      115 +BBB_STEP_TIMEOUT_S = 30                                       
+      116 +                                                              
+      117  # GET /version: the version token from the first line of `ffmp
+           eg -version`
+      118  # ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a sho
+           rt token made of
+      119  # these characters is ever sent back, never ffmpeg's raw outpu
+           t (Ex 10, H).
+     ...
+      256              self._handle_video_chroma(data)
+      257          elif path == "/video/probe":
+      258              self._handle_video_probe(data)
+      259 +        elif path == "/video/bbb-container":                  
+      260 +            self._handle_video_bbb_container(data)            
+      261          else:
+      262              self._send_error(404, f"Unknown endpoint: {path}")
+      263 
+     … +135 lines (ctrl+o to expand)
+
+● Now the client method and router.
+
+● Update(services\ffmpeg_client.py)
+  ⎿  Added 44 lines
+      202              self._cleanup(output_filename)
+      203              raise
+      204 
+      205 +    # The worker's /video/bbb-container runs up to 5 ffmpeg/ff
+          +probe steps                                                   
+      206 +    # (worst case ~225 s, BBB_* constants in ffmpeg_worker.py)
+          +; wait longer                                                 
+      207 +    BBB_HTTP_TIMEOUT_S = 300                                  
+      208 +                                                              
+      209 +    def bbb_container(self, video: str, start: int = 0) -> Pat
+          +h:                                                            
+      210 +        """20 s cut of a source video packaged with 3 audio tr
+          +acks (S2 Ex 5).                                               
+      211 +                                                              
+      212 +        Calls the worker's fixed /video/bbb-container operatio
+          +n: video cut                                                  
+      213 +        with x264, audio exported as AAC mono, MP3 stereo 96k 
+          +and AC3, all                                                  
+      214 +        muxed into one MP4 (stream copy). The worker deletes i
+          +ts intermediate                                               
+      215 +        files. Returns the output MP4 in the shared data dir (
+          +the caller must                                               
+      216 +        delete it); on failure no file is left.               
+      217 +                                                              
+      218 +        Raises:                                               
+      219 +            RuntimeError: worker not configured, unreachable o
+          +r failing.                                                    
+      220 +        """                                                   
+      221 +        if not self.base_url:                                 
+      222 +            raise RuntimeError("FFMPEG_SERVICE_URL is not set"
+          +)                                                             
+      223 +        output_filename = f"video_bbb_{uuid.uuid4().hex}.mp4" 
+      224 +        output_path = self.shared_data_dir / output_filename  
+      225 +        try:                                                  
+      226 +            response = requests.post(                         
+      227 +                f"{self.base_url}/video/bbb-container",       
+      228 +                json={"input_video": video, "output_file": out
+          +put_filename,                                                 
+      229 +                      "start": start},                        
+      230 +                timeout=self.BBB_HTTP_TIMEOUT_S,              
+      231 +            )                                                 
+      232 +            try:                                              
+      233 +                result = response.json()                      
+      234 +            except ValueError:                                
+      235 +                result = {}                                   
+      236 +            if response.status_code != 200 or not result.get("
+          +success"):                                                    
+      237 +                raise RuntimeError(f"FFmpeg /video/bbb-contain
+          +er failed: HTTP "                                             
+      238 +                                   f"{response.status_code} {r
+          +esult.get('error')}")                                         
+      239 +            if not output_path.is_file() or output_path.stat()
+          +.st_size == 0:                                                
+      240 +                raise RuntimeError("FFmpeg /video/bbb-containe
+          +r produced no output")                                        
+      241 +            return output_path                                
+      242 +        except requests.RequestException as e:                
+      243 +            self._cleanup(output_filename)                    
+      244 +            raise RuntimeError(f"FFmpeg worker /video/bbb-cont
+          +ainer unreachable: {e}") from e                               
+      245 +        except Exception:                                     
+      246 +            self._cleanup(output_filename)                    
+      247 +            raise                                             
+      248 +                                                              
+      249      def _save_temp_image(self, img_array: np.ndarray, prefix: 
+           str = "input") -> str:
+      250          """Save image array to shared data directory, return f
+           ilename."""
+      251          filename = f"{prefix}_{uuid.uuid4().hex}.png"
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Now the router.
+
+● Bash(py - <<'EOF'
+      p = "app/routers/video.py"…)
+  ⎿  17:def public_error(status_code: int, message: str, exc: Exception) ->
+      HTTPException:
+     18-    """Log `exc` with details and return an HTTPException with only
+     … +16 lines (ctrl+o to expand)
+  ⎿  Updated app\routers\video.py +65
+       5  POST /video/chroma      re-encode a segment with 4:4:4 / 4:2:2
+          / 4:2:0 chroma (Ex 3)
+       6  POST /video/chroma/compare  sizes of the same segment in the th
+          ree modes (Ex 3)
+       7  GET  /video/info        codec, profile/level, bitrate, fps, pix
+          _fmt... via ffprobe (Ex 4)
+       8 +POST /video/bbb-container  20 s cut + AAC mono / MP3 stereo / A
+         +C3 tracks in one MP4 (Ex 5)                                    
+       9 
+      10  Source videos are referenced by plain file name only and resolv
+          ed inside
+      11  /videos (mounted read-only). FFmpeg runs only in the worker.
+     ...
+      273      except Exception as e:
+      274          raise public_error(502, "Video probe failed", e)
+      275      return VideoInfoResponse(file=source.name, **summarize_pro
+           be(probe))
+      276 +                                                              
+      277 +                                                              
+      278 +# ============================================================
+      279 +# S2 Ex 5: the BBB container (video + 3 audio tracks)         
+      280 +# ============================================================
+      281 +                                                              
+      282 +# Must match BBB_CUT_S in ffmpeg_worker.py                    
+      283 +BBB_CUT_S = 20                                                
+      284 +                                                              
+      285 +                                                              
+      286 +@router.post(                                                 
+      287 +    "/bbb-container",                                         
+      288 +    response_class=FileResponse,                              
+      289 +    responses={200: {"content": {"video/mp4": {}},            
+      290 +                     "description": "MP4 with 1 video + 3 audi
+          +o tracks (AAC mono, "                                         
+      291 +                                    "MP3 stereo 96k, AC3)"}}, 
+      292 +)                                                             
+      293 +@image_job                                                    
+      294 +def bbb_container(                                            
+      295 +    video: str = Query(..., max_length=255,                   
+      296 +                       description="Source video file name, se
+          +e GET /video/list"),                                          
+      297 +    start: int = Query(0, ge=0, le=START_MAX_S,               
+      298 +                       description="Start of the 20 s cut in s
+          +econds "                                                      
+      299 +                                   "(start + 20 must not excee
+          +d the video duration)"),                                      
+      300 +):                                                            
+      301 +    """Cut 20 s of a video and package it with three audio tra
+          +cks in one MP4.                                               
+      302 +                                                              
+      303 +    The worker (fixed commands, see /video/bbb-container in ff
+          +mpeg_worker.py):                                              
+      304 +    a) cuts [start, start + 20 s) and re-encodes the video wit
+          +h x264 veryfast                                               
+      305 +    (exact cut, no audio); b) exports the audio of the same 20
+          + s as AAC mono                                                
+     … +34 lines (ctrl+o to expand)
+
+● Now tests. Let me see the endpoint-test helpers.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Appending API + client tests:
+
+● Bash(cat >> tests/test_endpoints.py <<'EOF'…)
+  ⎿      assert r.json() == {"success": False, "error": "FFmpeg operation f
+     ailed"}
+     … +38 lines (ctrl+o to expand)
+  ⎿  Updated tests\test_endpoints.py +169
+      1054              with pytest.raises(RuntimeError):
+      1055                  fc.probe_video("clip.mp4")
+      1056      assert list(tmp_path.iterdir()) == []      # nothing writ
+            ten to the shared dir
+      1057 +                                                             
+      1058 +                                                             
+      1059 +# ===========================================================
+           +=                                                            
+      1060 +# S2 Ex 5: POST /video/bbb-container                         
+      1061 +# ===========================================================
+           +=                                                            
+      1062 +                                                             
+      1063 +def _bbb_probe(duration="30.000000", audio=True):            
+      1064 +    """ffprobe-like JSON of a source clip (what client.probe_
+           +video returns)."""                                           
+      1065 +    streams = [{"index": 0, "codec_type": "video", "codec_nam
+           +e": "h264"}]                                                 
+      1066 +    if audio:                                                
+      1067 +        streams.append({"index": 1, "codec_type": "audio", "c
+           +odec_name": "aac",                                           
+      1068 +                        "channels": 6})                      
+      1069 +    return {"format": {"duration": duration, "nb_streams": le
+           +n(streams)},                                                 
+      1070 +            "streams": streams}                              
+      1071 +                                                             
+      1072 +                                                             
+      1073 +@pytest.mark.parametrize("start", [0, 10])     # 10 + 20 == 3
+           +0: the last valid start                                      
+      1074 +@patch(VIDEO_CLIENT_PATCH)                                   
+      1075 +def test_bbb_container_success(mock_get_client, start, videos
+           +):                                                           
+      1076 +    """The packaged MP4 is returned as a download and deleted
+           + afterwards."""                                              
+      1077 +    _, data_dir = videos                                     
+      1078 +    out = _fake_output(data_dir, b"mp4 with 4 tracks")       
+      1079 +    mock = mock_get_client.return_value                      
+      1080 +    mock.probe_video.return_value = _bbb_probe()             
+      1081 +    mock.bbb_container.return_value = out                    
+      1082 +    response = client.post("/video/bbb-container",           
+      1083 +                           params={"video": "clip.mp4", "star
+           +t": start})                                                  
+      1084 +    assert response.status_code == 200                       
+      1085 +    assert response.headers["content-type"] == "video/mp4"   
+      1086 +    assert f'filename="clip_{start}s_20s_4tracks.mp4"' in \  
+      1087 +        response.headers["content-disposition"]              
+      1088 +    assert response.content == b"mp4 with 4 tracks"          
+      1089 +    mock.bbb_container.assert_called_once_with("clip.mp4", st
+           +art)                                                         
+      1090 +    assert not out.exists()   # background task removed the t
+           +emp file                                                     
+      1091 +                                                             
+      1092 +                                                             
+      1093 +@patch(VIDEO_CLIENT_PATCH)                                   
+     … +132 lines (ctrl+o to expand)
+
+● Now worker tests (FakeFFmpeg + real ffmpeg on a 2 s clip):
+
+● Bash(sed -i '1s/.*/"""Tests for the worker'"'"'s video operations (S2 Ex 2, 3,
+      4, 5)./' tests/test_video_worker.py && head -2 tests/test_video_worker.py
+      && cat >> te…)
+  ⎿  """Tests for the worker's video operations (S2 Ex 2, 3, 4, 5).
+  ⎿  Updated tests\test_video_worker.py +199 -1
+      1 -"""Tests for the worker's video operations (S2 Ex 2, 3, 4).     
+      1 +"""Tests for the worker's video operations (S2 Ex 2, 3, 4, 5).  
+      2 
+      3  Like tests/test_security.py, the real FFmpegHandler is started i
+         n a thread
+      4  with DATA_DIR (and here VIDEOS_DIR) pointing at pytest tmp dirs.
+     ...
+      433      finally:
+      434          server.shutdown()
+      435          server.server_close()
+      436 +                                                              
+      437 +                                                              
+      438 +# ============================================================
+      439 +# /video/bbb-container (S2 Ex 5)                              
+      440 +# ============================================================
+      441 +                                                              
+      442 +def _source_probe(duration="30.000000", audio=True):          
+      443 +    """What the worker's ffprobe of the source (duration + str
+          +eam types) prints."""                                         
+      444 +    streams = [{"codec_type": "video"}] + ([{"codec_type": "au
+          +dio"}] if audio else [])                                      
+      445 +    return json.dumps({"streams": streams, "format": {"duratio
+          +n": duration}})                                               
+      446 +                                                              
+      447 +                                                              
+      448 +@pytest.fixture                                               
+      449 +def bbb_worker(tmp_path, monkeypatch):                        
+      450 +    """Like `worker`, but ffprobe answers with a 30 s source t
+          +hat has audio."""                                             
+      451 +    fake = FakeFFmpegWithProbe(_source_probe())               
+      452 +    monkeypatch.setattr(ffmpeg_worker.subprocess, "run", fake)
+      453 +    server, base, videos_dir, data_dir = _start_worker(tmp_pat
+          +h, monkeypatch)                                               
+      454 +    (videos_dir / "clip.mov").write_bytes(b"fake video")      
+      455 +    (tmp_path / "outside.mp4").write_bytes(b"outside /videos")
+      456 +    yield base, fake, videos_dir, data_dir                    
+      457 +    server.shutdown()                                         
+      458 +    server.server_close()                                     
+      459 +                                                              
+      460 +                                                              
+      461 +def _bbb(base, **overrides):                                  
+      462 +    payload = {"input_video": "clip.mov", "output_file": "out.
+          +mp4", **overrides}                                            
+      463 +    payload = {k: v for k, v in payload.items() if v is not No
+          +ne}                                                           
+      464 +    return requests.post(f"{base}/video/bbb-container", json=p
+          +ayload, timeout=5)                                            
+      465 +                                                              
+      466 +                                                              
+      467 +def _arg(cmd, flag):                                          
+     … +166 lines (ctrl+o to expand)
+
+● Rebuild both images (both changed) and run targeted tests.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Now the real-ffmpeg worker test in a throwaway ffmpeg container (same recipe
+  as Ex 2):
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Titles are missing from the MP4. Investigating how this ffmpeg's mp4 muxer
+  stores track titles:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● ffmpeg 5.1's MP4 muxer drops per-stream title. Testing the usual alternatives
+  (handler_name, use_metadata_tags):
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● handler_name is how the MP4 muxer actually stores a track name (the hdlr box,
+  which players like VLC/mpv display), so I'll use it instead of the silently
+  dropped title.
+
+  Ran 1 shell command (ctrl+o to expand)
+● The patch script failed before writing anything; I'll use direct edits
+  instead.
+
+  Read 3 files (ctrl+o to expand)
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 4 lines, removed 1 line
+      687                  return result
+      688 
+      689          # c) package: stream copy (no re-encoding) of input 0'
+           s video and
+      690 -        # inputs 1..3's audio, one title per audio track, only
+          - a:0 default                                                  
+      690 +        # inputs 1..3's audio, one name per audio track, only 
+          +a:0 default.                                                  
+      691 +        # The name goes in handler_name: ffmpeg 5.1's mp4 muxe
+          +r silently                                                    
+      692 +        # drops a per-stream "title" tag, but writes handler_n
+          +ame into the                                                  
+      693 +        # track's hdlr box, which ffprobe and players (VLC, mp
+          +v) show.                                                      
+      694          cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+      695          for path in (video_tmp, *audio_tmps):
+      696              cmd += [*INPUT_OPTS, "-i", path]
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 1 line, removed 1 line
+      699              cmd += ["-map", f"{i + 1}:a:0"]
+      700          cmd += ["-c", "copy"]
+      701          for i, (_, _, title) in enumerate(BBB_AUDIO_TRACKS):
+      702 -            cmd += [f"-metadata:s:a:{i}", f"title={title}",   
+      702 +            cmd += [f"-metadata:s:a:{i}", f"handler_name={titl
+          +e}",                                                          
+      703                      f"-disposition:a:{i}", "default" if i == 0
+            else "0"]
+      704          cmd += ["-movflags", "+faststart", *limits, output_pat
+           h]
+      705          return self._run_ffmpeg(cmd, timeout=BBB_STEP_TIMEOUT_
+           S)
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 1 line, removed 1 line
+      605               (frame-exact cut), no audio
+      606            b) export the audio of the same 20 s as AAC mono, MP
+           3 stereo and AC3
+      607            c) package: -map the video + the 3 audio files into
+           one MP4 with
+      608 -             stream copy, a title per audio track, only the fi
+          -rst audio                                                     
+      608 +             stream copy, a name per audio track (handler_name
+          +), the first audio                                            
+      609               track default, +faststart
+      610          The intermediate files get uuid names in DATA_DIR and
+           are always
+      611          deleted; only output_file is left (on success).
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 1 line, removed 1 line
+      508          ["0:v:0", "1:a:0", "2:a:0", "3:a:0"]
+      509      assert _arg(mux, "-c") == "copy" and "-c:a" not in mux and
+            "-c:v" not in mux
+      510      assert [_arg(mux, f"-metadata:s:a:{i}") for i in range(3)]
+            == \
+      511 -        ["title=AAC mono", "title=MP3 stereo 96k", "title=AC3"
+          -]                                                             
+      511 +        ["handler_name=AAC mono", "handler_name=MP3 stereo 96k
+          +", "handler_name=AC3"]                                        
+      512      assert [_arg(mux, f"-disposition:a:{i}") for i in range(3)
+           ] == ["default", "0", "0"]
+      513      assert _arg(mux, "-movflags") == "+faststart"
+      514      assert mux[-1] == str((data_dir / "out.mp4").resolve())
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 1 line, removed 1 line
+      613 
+      614          probe = subprocess.run(
+      615              ["ffprobe", "-v", "error", "-show_entries",
+      616 -             "stream=codec_type,codec_name,channels:stream_tag
+          -s=title"                                                      
+      616 +             "stream=codec_type,codec_name,channels:stream_tag
+          +s=handler_name"                                               
+      617               ":stream_disposition=default:format=duration",
+      618               "-of", "json", str(data_dir / "out.mp4")],
+      619              capture_output=True, text=True, check=True, timeou
+           t=30)
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 1 line, removed 1 line
+      624          assert streams[0]["codec_name"] == "h264"
+      625          assert [(s["codec_name"], s["channels"]) for s in stre
+           ams[1:]] == \
+      626              [("aac", 1), ("mp3", 2), ("ac3", 2)]
+      627 -        assert [s["tags"]["title"] for s in streams[1:]] == \ 
+      627 +        assert [s["tags"]["handler_name"] for s in streams[1:]
+          +] == \                                                        
+      628              ["AAC mono", "MP3 stereo 96k", "AC3"]
+      629          assert [s["disposition"]["default"] for s in streams[1
+           :]] == [1, 0, 0]
+      630          assert 0.9 <= float(info["format"]["duration"]) <= 1.2
+
+● Update(app\routers\video.py)
+  ⎿  Added 1 line, removed 1 line
+      304      a) cuts [start, start + 20 s) and re-encodes the video wit
+           h x264 veryfast
+      305      (exact cut, no audio); b) exports the audio of the same 20
+            s as AAC mono
+      306      96k, MP3 stereo 96k and AC3; c) muxes the video and the th
+           ree audio files
+      307 -    into one MP4 with stream copy, a title per audio track and
+          - only the first                                               
+      307 +    into one MP4 with stream copy, a name per audio track and 
+          +only the first                                                
+      308      audio track as default. Returned as a download; every temp
+           orary file is
+      309      deleted.
+      310      """
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All 87 worker tests pass with real ffmpeg. Now the real BBB run in compose:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● 4.3 s, 4.8 MB, and /data is empty afterwards. Now the ffprobe evidence and
+  /video/info:
+
+● Bash({ echo '$ ffprobe -hide_banner /videos/bbb_20s.mp4'; MSYS_NO_PATHCONV=1
+      docker compose exec -T ffmpeg ffprobe -hide_banner /videos/bbb_20s.mp4
+      2>&1; echo; echo…)
+  ⎿  $ ffprobe -hide_banner /videos/bbb_20s.mp4
+     Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/videos/bbb_20s.mp4':
+       Metadata:
+     … +40 lines (ctrl+o to expand)
+  ⎿  Created docs\ex05_ffprobe_output.txt +33
+       1 +$ ffprobe -hide_banner /videos/bbb_20s.mp4                     
+       2 +Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/videos/bbb_20s.mp4': 
+       3 +  Metadata:                                                    
+       4 +    major_brand     : isom                                     
+       5 +    minor_version   : 512                                      
+       6 +    compatible_brands: isomdby1iso2avc1mp41                    
+       7 +    encoder         : Lavf59.27.100                            
+       8 +  Duration: 00:00:20.02, start: 0.000000, bitrate: 1909 kb/s   
+       9 +  Stream #0:0[0x1](eng): Video: h264 (High) (avc1 / 0x31637661)
+         +, yuv420p(tv, bt709, progressive), 1280x720, 1324 kb/s, 24 fps,
+         + 24 tbr, 12288 tbn (default)                                   
+      10 +    Metadata:                                                  
+      11 +      handler_name    : Apple Video Media Handler              
+      12 +      vendor_id       : [0][0][0][0]                           
+      13 +      encoder         : Lavc59.37.100 libx264                  
+      14 +  Stream #0:1[0x2](eng): Audio: aac (LC) (mp4a / 0x6134706D), 4
+         +8000 Hz, mono, fltp, 97 kb/s (default)                         
+      15 +    Metadata:                                                  
+      16 +      handler_name    : AAC mono                               
+      17 +      vendor_id       : [0][0][0][0]                           
+      18 +  Stream #0:2[0x3](und): Audio: mp3 (mp4a / 0x6134706D), 48000 
+         +Hz, stereo, fltp, 96 kb/s                                      
+      19 +    Metadata:                                                  
+      20 +      handler_name    : MP3 stereo 96k                         
+      21 +      vendor_id       : [0][0][0][0]                           
+      22 +  Stream #0:3[0x4](und): Audio: ac3 (ac-3 / 0x332D6361), 48000 
+         +Hz, 5.1(side), fltp, 384 kb/s                                  
+      23 +    Metadata:                                                  
+      24 +      handler_name    : AC3                                    
+      25 +      vendor_id       : [0][0][0][0]                           
+      26 +    Side data:                                                 
+      27 +      audio service type: main                                 
+      28 +                                                               
+      29 +$ ffprobe -v error -show_entries stream=index,codec_type,codec_
+         +name,channels,bit_rate:stream_tags=handler_name:stream_disposit
+         +ion=default -of compact /videos/bbb_20s.mp4                    
+      30 +stream|index=0|codec_name=h264|codec_type=video|bit_rate=132422
+         +0|disposition:default=1|tag:handler_name=Apple Video Media Hand
+         +ler                                                            
+      31 +stream|index=1|codec_name=aac|codec_type=audio|channels=1|bit_r
+         +ate=97180|disposition:default=1|tag:handler_name=AAC mono      
+      32 +stream|index=2|codec_name=mp3|codec_type=audio|channels=2|bit_r
+         +ate=96000|disposition:default=0|tag:handler_name=MP3 stereo 96k
+      33 +stream|index=3|codec_name=ac3|codec_type=audio|channels=6|bit_r
+         +ate=384000|disposition:default=0|tag:handler_name=AC3|side_data
+         +|                                                              
+
+● Real run confirmed: 20.02 s, 4 streams (h264 480 frames + AAC mono + MP3
+  stereo 96k + AC3 5.1). Now docs.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Running the full suite once:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Now PROMPTS.md (prompt verbatim) and README.
+
+● Bash(cat > "$CLAUDE_JOB_DIR/tmp/ex05_prompts.md" <<'EOF'
+      ## Exercise 5…)
+  ⎿  warning: in the working copy of 'PROMPTS.md', LF will be replaced by C
+     RLF the next time Git touches it
+      PROMPTS.md | 30 ++++++++++++++++++++++++++++++
+      1 file changed, 30 insertions(+)
+  ⎿  Updated PROMPTS.md +30
+      176 
+      177  **Prompt(s):**
+      178 
+      179 +````text                                                      
+      180 +Exercise 5 of the S2 lab: The BBB container. Statement: "Cut B
+          +BB into a 20 seconds video. Export its audio as AAC mono, as M
+          +P3 stereo with a lower bitrate, and as AC3. Package the video 
+          ++ the 3 audio tracks in a single .mp4 with FFmpeg." Deliver: e
+          +ndpoint + ffprobe output of the final MP4 showing 4 tracks. Fo
+          +llow AI_CONTEXT.md and reuse the /videos plumbing.            
+      181 +                                                              
+      182 +1. First check the source audio with the existing probe operat
+          +ion (codec, channels, bitrate), so "MP3 with a lower bitrate" 
+          +is really lower than the source. Tell me the values.          
+      183 +2. New fixed worker operation, done in clear steps that mirror
+          + the statement (each a fixed ffmpeg command, all files on the 
+          +shared volume with unique names, cleaned up at the end):      
+      184 +   a) cut: 20 s from a start time (default 0, validated so sta
+          +rt + 20 ≤ video duration), video re-encoded with libx264 prese
+          +t veryfast for an exact cut, no audio                         
+      185 +   b) export audio from the same 20 s into three files: AAC mo
+          +no (-ac 1, e.g. 96k), MP3 stereo (libmp3lame, -ac 2, bitrate l
+          +ower than the source, e.g. 96k), AC3 (e.g. 192k)              
+      186 +   c) package: mux the cut video + the 3 audio files into one 
+          +MP4 with -map, stream copy (no re-encoding), add a title per a
+          +udio track ("AAC mono", "MP3 stereo 96k", "AC3"), only the fir
+          +st audio track marked default, and -movflags +faststart.      
+      187 +   Check that the MP4 muxer accepts MP3 and AC3 in this ffmpeg
+          + build; if not, tell me before working around it.             
+      188 +3. API: POST /video/bbb-container?video=<name>&start=<s> retur
+          +ning the final MP4 as a download, temp files deleted afterward
+          +s.                                                            
+      189 +4. Tests: API tests with the client mocked (success, start out
+          + of range, unknown video), and a worker test on a 2-second lav
+          +fi testsrc + sine-audio clip that checks the output has exactl
+          +y 4 streams (1 video + 3 audio with the right codecs and chann
+          +el counts).                                                   
+      190 +5. Verify for real in compose: call the endpoint on big_buck_b
+          +unny_720p_h264.mov and save the result on the host as videos/b
+          +bb_20s.mp4 (e.g. curl.exe -o). Then run ffprobe on it in the w
+          +orker and save the output to docs/ex05_ffprobe_output.txt: fir
+          +st the normal `ffprobe -hide_banner` output (the stream list r
+          +eadable by a human), then a short `-show_entries stream=index,
+          +codec_type,codec_name,channels,bit_rate:stream_tags=title -of 
+          +compact` summary. Also call GET /video/info on bbb_20s.mp4 and
+          + confirm duration ≈ 20 s and 4 streams.                       
+      191 +6. Log my prompt in PROMPTS.md → Exercise 5 (with the agent-lo
+          +g link), add the endpoint with a curl.exe example to the READM
+          +E, update the status table, run the full test suite once, and 
+          +propose the commit "feat(s2-ex5): BBB 20 s container with vide
+          +o + 3 audio tracks". Wait for my OK.                          
+      192 +                                                              
+      193 +Time budget: a few minutes. If any single command would take m
+          +ore than ~2 minutes, stop and tell me.                        
+      194 +````                                                          
+      195 +                                                              
+      196  **Agent log:**
+      197 
+      198 +- [Full Claude Code conversation for exercise 5](docs/agent_lo
+          +gs/ex05_bbb_container_log.txt)                                
+      199 +                                                              
+      200  **Verification:**
+      201 
+      202 +- Source audio (via `GET /video/info`, i.e. the existing `/vid
+          +eo/probe` operation): **AAC LC, 6 channels (5.1), 48 kHz, 437.
+          +6 kbit/s** → MP3 stereo 96k is clearly lower. AAC mono 96k lik
+          +ewise.                                                        
+      203 +- MP4 muxer of this build (ffmpeg 5.1.9, Debian bookworm): a t
+          +est mux of h264 + aac + mp3 + ac3 into `.mp4` works, so no wor
+          +karound was needed for the codecs.                            
+      204 +- Deviation found while testing: ffmpeg 5.1's mp4 muxer **sile
+          +ntly drops a per-stream `title` tag**, in mp4 and mov alike (a
+          +lso with `-movflags use_metadata_tags`). The track names are w
+          +ritten as `handler_name` instead (stored in each track's `hdlr
+          +` box, shown by ffprobe and players such as VLC/mpv). The ffpr
+          +obe summary therefore lists `stream_tags=handler_name` (plus `
+          +stream_disposition=default`) instead of `stream_tags=title`.  
+      205 +- AC3 keeps the source channel layout (5.1) at 384 kbit/s inst
+          +ead of the suggested 192k: 192k for 5.1 is only 32 kbit/s per 
+          +channel (384k is the usual DVD rate for 5.1 AC3).             
+      206 +- Targeted tests in the API container: `pytest tests/test_vide
+          +o_worker.py tests/test_endpoints.py -k bbb` → 44 passed, 1 ski
+          +pped (real-ffmpeg test).                                      
+      207 +- Worker tests with **real ffmpeg** in a throwaway ffmpeg cont
+          +ainer (same command as Exercise 2) → 87 passed. `test_bbb_cont
+          +ainer_real_ffmpeg`: 2-second 160x120 `testsrc` + stereo sine c
+          +lip, cut length lowered to 1 s for the short clip → exactly 4 
+          +streams: h264 + aac 1 ch + mp3 2 ch + ac3 2 ch, names "AAC mon
+          +o" / "MP3 stereo 96k" / "AC3", default only on the first audio
+          + track, only `out.mp4` left in the shared dir.                
+      208 +- Live in compose: `POST /video/bbb-container?video=big_buck_b
+          +unny_720p_h264.mov&start=0` → HTTP 200 in **4.3 s**, 4,778,655
+          + bytes, saved as `videos/bbb_20s.mp4` (gitignored); `/data` em
+          +pty afterwards (no `bbb_*` temp file left). `start=580` → 400 
+          +`start + 20 s must not exceed the video duration (596.5 s)`.  
+      209 +- ffprobe of the result: [docs/ex05_ffprobe_output.txt](docs/e
+          +x05_ffprobe_output.txt) — duration 00:00:20.02, 4 streams: h26
+          +4 High 1280x720 24 fps 1324 kb/s (default) / aac LC mono 97 kb
+          +/s (default) / mp3 stereo 96 kb/s / ac3 5.1(side) 384 kb/s.   
+      210 +- `GET /video/info?video=bbb_20s.mp4` → `duration_s` 20.017, `
+          +nb_streams` 4, video 480 frames (20.0 s × 24 fps), audio aac 1
+          + ch / mp3 2 ch / ac3 6 ch.                                    
+      211 +- Full suite: `docker compose run --rm api pytest --cov=app --
+          +cov=services` → **434 passed, 4 skipped, 91 % coverage** (`app
+          +/routers/video.py` 100 %).                                    
+      212 +                                                              
+      213  **Manual fixes:**
+      214 
+      215  ## Exercise 6
+
+● Bash(cat > "$CLAUDE_JOB_DIR/tmp/ex05_readme.md" <<'EOF'
+      ### `POST /video/bbb-container` (Exercise 5)…)
+  ⎿   M PROMPTS.md
+      M README.md
+      M app/routers/video.py
+     … +5 lines (ctrl+o to expand)
+  ⎿  Updated README.md +30 -1
+      108  }
+      109  ```
+      110 
+      111 +### `POST /video/bbb-container` (Exercise 5)                  
+      112 +                                                              
+      113 +Cuts 20 s of a video and packages it with three audio tracks i
+          +n one MP4, returned as a download. The worker runs fixed ffmpe
+          +g commands, one per step of the statement; its intermediate fi
+          +les get unique names on the shared volume and are always delet
+          +ed:                                                           
+      114 +                                                              
+      115 +1. **cut**: `[start, start + 20 s)`, video re-encoded with x26
+          +4 `veryfast` CRF 23 (frame-exact cut), no audio               
+      116 +2. **export audio** of the same 20 s: AAC mono 96 kb/s, MP3 st
+          +ereo 96 kb/s (`libmp3lame`, lower than BBB's 5.1 AAC at ~438 k
+          +b/s), AC3 384 kb/s (keeps the source channel layout, 5.1 for B
+          +BB)                                                           
+      117 +3. **package**: `-map` the video + the 3 audio files into one 
+          +MP4 with stream copy (no re-encoding), track names "AAC mono",
+          + "MP3 stereo 96k", "AC3", only the first audio track marked de
+          +fault, `-movflags +faststart`                                 
+      118 +                                                              
+      119 +The track names are stored as `handler_name`: ffmpeg 5.1's MP4
+          + muxer drops a per-stream `title` tag.                        
+      120 +                                                              
+      121 +| Query param | Default | Rules |                             
+      122 +|-------------|---------|-------|                             
+      123 +| `video` | (required) | plain file name from `/video/list` (4
+          +00 for paths, 404 if missing); must have an audio track (400 o
+          +therwise) |                                                   
+      124 +| `start` | `0` | seconds; `start + 20` must not exceed the vi
+          +deo duration (400 otherwise) |                                
+      125 +                                                              
+      126 +```powershell                                                 
+      127 +# 20 s of Big Buck Bunny with 1 video + 3 audio tracks, saved 
+          +to videos/ (gitignored)                                       
+      128 +curl.exe -X POST -o videos/bbb_20s.mp4 "http://127.0.0.1:8000/
+          +video/bbb-container?video=big_buck_bunny_720p_h264.mov&start=0
+          +"                                                             
+      129 +```                                                           
+      130 +                                                              
+      131 +ffprobe of the result (full output: [docs/ex05_ffprobe_output.
+          +txt](docs/ex05_ffprobe_output.txt)):                          
+      132 +                                                              
+      133 +```text                                                       
+      134 +stream|index=0|codec_name=h264|codec_type=video|bit_rate=13242
+          +20|disposition:default=1|tag:handler_name=Apple Video Media Ha
+          +ndler                                                         
+      135 +stream|index=1|codec_name=aac|codec_type=audio|channels=1|bit_
+          +rate=97180|disposition:default=1|tag:handler_name=AAC mono    
+      136 +stream|index=2|codec_name=mp3|codec_type=audio|channels=2|bit_
+          +rate=96000|disposition:default=0|tag:handler_name=MP3 stereo 9
+          +6k                                                            
+      137 +stream|index=3|codec_name=ac3|codec_type=audio|channels=6|bit_
+          +rate=384000|disposition:default=0|tag:handler_name=AC3|side_da
+          +ta|                                                           
+      138 +```                                                           
+      139 +                                                              
+      140  ## Exercise status
+      141 
+      142  | Exercise | Topic | Endpoint(s) | Status |
+     ...
+      145  | 2 | Resolution change of Big Buck Bunny (H.264/AAC MP4) | `P
+           OST /video/resolution`, `GET /video/list` | ✅ Done |
+      146  | 3 | Chroma subsampling 4:4:4 / 4:2:2 / 4:2:0, [size comparis
+           on](docs/ex03_chroma_comparison.md) | `POST /video/chroma`, `P
+           OST /video/chroma/compare` | ✅ Done |
+      147  | 4 | Video info with ffprobe (codec, profile/level, bitrate,
+           fps, pix_fmt…), [example response](docs/ex04_video_info_exampl
+           e.json) | `GET /video/info` | ✅ Done |
+      119 -| 5 | | | ⬜ To do |                                          
+      148 +| 5 | BBB container: 20 s cut + AAC mono / MP3 stereo / AC3 tr
+          +acks in one MP4, [ffprobe output](docs/ex05_ffprobe_output.txt
+          +) | `POST /video/bbb-container` | ✅ Done |                   
+     … +3 lines (ctrl+o to expand)
+
+● AI_CONTEXT.md documents every endpoint and worker operation (earlier exercises
+  updated it), so I'll add the new one there so it stays accurate:
+
+● Bash(py - <<'EOF'
+      p = "AI_CONTEXT.md"…)
+  ⎿  warning: in the working copy of 'AI_CONTEXT.md', LF will be replaced b
+     y CRLF the next time Git touches it
+     warning: in the working copy of 'PROMPTS.md', LF will be replaced by C
+     … +15 lines (ctrl+o to expand)
+  ⎿  Updated AI_CONTEXT.md +7 -1
+      12  - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-
+          to-yuv`,
+      13    `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encod
+          e`, `POST /battle`,
+      14    `GET /version`, `GET /video/list`, `POST /video/resolution`,
+          `POST /video/chroma`,
+      15 -  `POST /video/chroma/compare`, `GET /video/info`.             
+      15 +  `POST /video/chroma/compare`, `GET /video/info`, `POST /video
+         +/bbb-container`.                                               
+      16  - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`,
+          `errors.py`),
+      17    `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py
+          `, `tests/`.
+      18 
+     ...
+      52      fixed ffprobe of the output; returns pix_fmt/size/frames/du
+          ration (section 5)
+      53    - `/video/probe` – `input_video` from `/videos`; fixed `ffpro
+          be -show_format -show_streams`
+      54      JSON, returned as `{"probe": {"format", "streams"}}` withou
+          t `format.filename` (section 5)
+      55 +  - `/video/bbb-container` – `input_video`, `start`; 20 s cut +
+         + 3 audio tracks in one `.mp4` (section 5)                      
+      56  - Every file name goes through `safe_path()`: plain names only,
+           resolved inside
+      57    `DATA_DIR`, symlink escapes rejected. The output extension is
+           fixed by the operation.
+      58  - Every command gets `-protocol_whitelist file -max_pixels 2500
+          0000`; image
+     ...
+      111    timeout 30 s. `GET /video/info` summarises it with the pure
+           functions in
+      112    `services/video_info.py` (`summarize_probe`, `streams_of`; m
+           issing values → null).
+      113    Reuse this operation for anything that only needs stream/for
+           mat metadata.
+      114 +- Worker `/video/bbb-container` (S2 Ex 5): ffprobe of the sour
+          +ce (start + 20 ≤ duration,                                    
+      115 +  audio required), then fixed steps: x264 cut (no audio), AAC 
+          +mono / MP3 stereo 96k / AC3                                   
+      116 +  (`BBB_AUDIO_TRACKS`), stream-copy mux. Temp files `bbb_<uuid
+          +>_*` in `/data`, always                                       
+      117 +  deleted. Track names go in `handler_name` (ffmpeg 5.1's mp4 
+          +muxer drops `title`).                                         
+      118 +  Client HTTP timeout 300 s; the API checks start/audio first 
+          +via `probe_video`.                                            
+      119 
+      120  ## 6. Testing
+      121 
+
+● Exercise 5 is working: POST /video/bbb-container returns a 20 s MP4 with 1
+  video and 3 audio tracks. Nothing is committed yet; it's waiting for your OK.
+
+  1. Source audio (checked through the existing probe, via GET /video/info): AAC
+  LC, 5.1 (6 channels), 48 kHz, 437.6 kb/s. So MP3 stereo at 96k is well below
+  the source.
+
+  2. Muxer check: this ffmpeg build (5.1.9) accepts MP3 and AC3 in MP4. A test
+  mux of h264 + aac + mp3 + ac3 worked, so no workaround was needed for the
+  codecs.
+
+  Two places where I didn't do exactly what you asked:
+  - Track titles: ffmpeg 5.1's MP4 muxer silently drops a per-track title. I
+    tried -movflags use_metadata_tags and .mov output too; neither keeps it. I
+    stored the names in handler_name instead, which is the MP4 track-name field
+    that ffprobe, VLC and mpv show. For the same reason the compact summary uses
+    stream_tags=handler_name (plus default) instead of stream_tags=title.
+  - AC3 bitrate: it keeps the source 5.1 layout at 384k rather than your
+    suggested 192k, because 192k over 6 channels is only 32k per channel. If
+    you'd rather have stereo at 192k, it's a one-line change in BBB_AUDIO_TRACKS
+    in ffmpeg_worker.py.
+
+  What I built:
+  - Worker: a new fixed operation /video/bbb-container in ffmpeg_worker.py. It
+    first checks the source length (start + 20 must fit) and that it has audio.
+    Then it runs your steps as separate fixed commands: (a) cut, (b) three audio
+    exports, (c) stream-copy mux with only the first audio track default and
+    +faststart. Temporary files have unique names and are always deleted, even
+    when a step fails.
+  - Client: bbb_container() in services/ffmpeg_client.py.
+  - API: POST /video/bbb-container?video=&start= in app/routers/video.py. It
+    checks start and audio up front: 400 if start is out of range or there's no
+    audio, 404 for an unknown video, and a generic 502 if the worker fails.
+
+  Tests:
+  - Targeted tests: 44 passed, 1 skipped. The skipped one needs real ffmpeg,
+    which the API container doesn't have.
+  - With real ffmpeg in a throwaway ffmpeg container: all 87 worker tests
+    passed. The new one runs on a 2-second testsrc + stereo sine clip, with the
+    cut lowered to 1 s so it fits. It checks for exactly 4 streams: h264, aac
+    with 1 channel, mp3 with 2, ac3 with 2.
+  - Full suite: 434 passed, 4 skipped, 91 % coverage.
+
+  Real run on Big Buck Bunny: HTTP 200 in 4.3 s, saved as videos/bbb_20s.mp4
+  (4.8 MB). /data was empty afterwards.
+  - ffprobe shows a 20.02 s file with 4 streams:
+
+  | Stream | Codec     | Details          | Default |
+  |--------|-----------|------------------|---------|
+  | 0      | h264 High | 1280x720, 24 fps | yes     |
+  | 1      | AAC       | mono, 97 kb/s    | yes     |
+  | 2      | MP3       | stereo, 96 kb/s  | no      |
+  | 3      | AC3       | 5.1, 384 kb/s    | no      |
+    The output is saved in docs/ex05_ffprobe_output.txt.
+  - GET /video/info?video=bbb_20s.mp4 gives a duration of 20.017 s, 4 streams
+    and 480 video frames.
+  - With start=580, the endpoint returns 400 because start + 20 would pass the
+    596.5 s end.
+
+  One cosmetic detail: the video track keeps the source's handler_name ("Apple
+  Video Media Handler") and its eng language tag, copied from the .mov.
+
+  Docs: I updated PROMPTS.md (your prompt verbatim, the agent-log link and the
+  results), README.md (endpoint, curl.exe example, status row) and AI_CONTEXT.md
+  (the new operation, so the file still matches the code).
+
+  Agent log: save this conversation with /export 
+  docs/agent_logs/ex05_bbb_container_log.txt.
+
+  Proposed commit (I'll include the log if it exists when you say OK):
+  feat(s2-ex5): BBB 20 s container with video + 3 audio tracks
+
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+✻ Crunched for 10m 18s · done 2:00 AM

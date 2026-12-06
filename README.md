@@ -108,6 +108,35 @@ Excerpt of the response on Big Buck Bunny (full: [docs/ex04_video_info_example.j
 }
 ```
 
+### `POST /video/bbb-container` (Exercise 5)
+
+Cuts 20 s of a video and packages it with three audio tracks in one MP4, returned as a download. The worker runs fixed ffmpeg commands, one per step of the statement; its intermediate files get unique names on the shared volume and are always deleted:
+
+1. **cut**: `[start, start + 20 s)`, video re-encoded with x264 `veryfast` CRF 23 (frame-exact cut), no audio
+2. **export audio** of the same 20 s: AAC mono 96 kb/s, MP3 stereo 96 kb/s (`libmp3lame`, lower than BBB's 5.1 AAC at ~438 kb/s), AC3 384 kb/s (keeps the source channel layout, 5.1 for BBB)
+3. **package**: `-map` the video + the 3 audio files into one MP4 with stream copy (no re-encoding), track names "AAC mono", "MP3 stereo 96k", "AC3", only the first audio track marked default, `-movflags +faststart`
+
+The track names are stored as `handler_name`: ffmpeg 5.1's MP4 muxer drops a per-stream `title` tag.
+
+| Query param | Default | Rules |
+|-------------|---------|-------|
+| `video` | (required) | plain file name from `/video/list` (400 for paths, 404 if missing); must have an audio track (400 otherwise) |
+| `start` | `0` | seconds; `start + 20` must not exceed the video duration (400 otherwise) |
+
+```powershell
+# 20 s of Big Buck Bunny with 1 video + 3 audio tracks, saved to videos/ (gitignored)
+curl.exe -X POST -o videos/bbb_20s.mp4 "http://127.0.0.1:8000/video/bbb-container?video=big_buck_bunny_720p_h264.mov&start=0"
+```
+
+ffprobe of the result (full output: [docs/ex05_ffprobe_output.txt](docs/ex05_ffprobe_output.txt)):
+
+```text
+stream|index=0|codec_name=h264|codec_type=video|bit_rate=1324220|disposition:default=1|tag:handler_name=Apple Video Media Handler
+stream|index=1|codec_name=aac|codec_type=audio|channels=1|bit_rate=97180|disposition:default=1|tag:handler_name=AAC mono
+stream|index=2|codec_name=mp3|codec_type=audio|channels=2|bit_rate=96000|disposition:default=0|tag:handler_name=MP3 stereo 96k
+stream|index=3|codec_name=ac3|codec_type=audio|channels=6|bit_rate=384000|disposition:default=0|tag:handler_name=AC3|side_data|
+```
+
 ## Exercise status
 
 | Exercise | Topic | Endpoint(s) | Status |
@@ -116,7 +145,7 @@ Excerpt of the response on Big Buck Bunny (full: [docs/ex04_video_info_example.j
 | 2 | Resolution change of Big Buck Bunny (H.264/AAC MP4) | `POST /video/resolution`, `GET /video/list` | ✅ Done |
 | 3 | Chroma subsampling 4:4:4 / 4:2:2 / 4:2:0, [size comparison](docs/ex03_chroma_comparison.md) | `POST /video/chroma`, `POST /video/chroma/compare` | ✅ Done |
 | 4 | Video info with ffprobe (codec, profile/level, bitrate, fps, pix_fmt…), [example response](docs/ex04_video_info_example.json) | `GET /video/info` | ✅ Done |
-| 5 | | | ⬜ To do |
+| 5 | BBB container: 20 s cut + AAC mono / MP3 stereo / AC3 tracks in one MP4, [ffprobe output](docs/ex05_ffprobe_output.txt) | `POST /video/bbb-container` | ✅ Done |
 | 6 | | | ⬜ To do |
 | 7 | | | ⬜ To do |
 | 8 | | | ⬜ To do |

@@ -1,4 +1,4 @@
-"""Tests for the worker's video operations (S2 Ex 2, 3, 4).
+"""Tests for the worker's video operations (S2 Ex 2, 3, 4, 5).
 
 Like tests/test_security.py, the real FFmpegHandler is started in a thread
 with DATA_DIR (and here VIDEOS_DIR) pointing at pytest tmp dirs.
@@ -430,6 +430,204 @@ def test_video_probe_real_ffprobe(tmp_path, monkeypatch):
         assert video["profile"] and video["level"]
         (audio,) = info["audio"]
         assert (audio["codec"], audio["sample_rate_hz"], audio["channels"]) == ("aac", 44100, 1)
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# ============================================================
+# /video/bbb-container (S2 Ex 5)
+# ============================================================
+
+def _source_probe(duration="30.000000", audio=True):
+    """What the worker's ffprobe of the source (duration + stream types) prints."""
+    streams = [{"codec_type": "video"}] + ([{"codec_type": "audio"}] if audio else [])
+    return json.dumps({"streams": streams, "format": {"duration": duration}})
+
+
+@pytest.fixture
+def bbb_worker(tmp_path, monkeypatch):
+    """Like `worker`, but ffprobe answers with a 30 s source that has audio."""
+    fake = FakeFFmpegWithProbe(_source_probe())
+    monkeypatch.setattr(ffmpeg_worker.subprocess, "run", fake)
+    server, base, videos_dir, data_dir = _start_worker(tmp_path, monkeypatch)
+    (videos_dir / "clip.mov").write_bytes(b"fake video")
+    (tmp_path / "outside.mp4").write_bytes(b"outside /videos")
+    yield base, fake, videos_dir, data_dir
+    server.shutdown()
+    server.server_close()
+
+
+def _bbb(base, **overrides):
+    payload = {"input_video": "clip.mov", "output_file": "out.mp4", **overrides}
+    payload = {k: v for k, v in payload.items() if v is not None}
+    return requests.post(f"{base}/video/bbb-container", json=payload, timeout=5)
+
+
+def _arg(cmd, flag):
+    return cmd[cmd.index(flag) + 1]
+
+
+def test_bbb_container_builds_fixed_commands(bbb_worker):
+    """probe, cut, 3 audio exports, mux: fixed commands, unique temp files."""
+    base, fake, videos_dir, data_dir = bbb_worker
+    r = _bbb(base, start=10)
+    assert r.status_code == 200 and r.json() == {"success": True}
+    probe, cut, aac, mp3, ac3, mux = fake.commands
+    source = str((videos_dir / "clip.mov").resolve())
+
+    assert probe[0] == "ffprobe" and probe[-1] == source
+
+    # a) cut: 20 s from start, x264 veryfast, no audio
+    for cmd in (cut, aac, mp3, ac3):
+        assert cmd[0] == "ffmpeg" and _arg(cmd, "-i") == source
+        assert (_arg(cmd, "-ss"), _arg(cmd, "-t")) == ("10", "20")
+        assert _arg(cmd, "-protocol_whitelist") == "file"
+        assert _arg(cmd, "-fs") == str(ffmpeg_worker.VIDEO_MAX_OUTPUT_BYTES)
+        assert "-frames:v" not in cmd
+    assert (_arg(cut, "-map"), _arg(cut, "-c:v"), _arg(cut, "-preset")) == \
+        ("0:v:0", "libx264", "veryfast")
+    assert "-an" in cut
+    assert fake.kwargs[1]["timeout"] == ffmpeg_worker.VIDEO_FFMPEG_TIMEOUT_S
+
+    # b) audio exports
+    assert (_arg(aac, "-c:a"), _arg(aac, "-ac"), _arg(aac, "-b:a")) == ("aac", "1", "96k")
+    assert (_arg(mp3, "-c:a"), _arg(mp3, "-ac"), _arg(mp3, "-b:a")) == \
+        ("libmp3lame", "2", "96k")
+    assert _arg(ac3, "-c:a") == "ac3" and "-ac" not in ac3
+    for cmd in (aac, mp3, ac3):
+        assert _arg(cmd, "-map") == "0:a:0" and "-vn" in cmd
+
+    # c) mux: the 4 temp files in, stream copy, titles, one default track
+    temps = [cut[-1], aac[-1], mp3[-1], ac3[-1]]
+    assert [mux[i + 1] for i, a in enumerate(mux) if a == "-i"] == temps
+    assert len(set(temps)) == 4
+    assert all(t.startswith(str(data_dir.resolve())) and "bbb_" in t for t in temps)
+    assert [t.rsplit(".", 1)[1] for t in temps] == ["mp4", "m4a", "mp3", "ac3"]
+    assert [mux[i + 1] for i, a in enumerate(mux) if a == "-map"] == \
+        ["0:v:0", "1:a:0", "2:a:0", "3:a:0"]
+    assert _arg(mux, "-c") == "copy" and "-c:a" not in mux and "-c:v" not in mux
+    assert [_arg(mux, f"-metadata:s:a:{i}") for i in range(3)] == \
+        ["handler_name=AAC mono", "handler_name=MP3 stereo 96k", "handler_name=AC3"]
+    assert [_arg(mux, f"-disposition:a:{i}") for i in range(3)] == ["default", "0", "0"]
+    assert _arg(mux, "-movflags") == "+faststart"
+    assert mux[-1] == str((data_dir / "out.mp4").resolve())
+
+
+def test_bbb_container_default_start(bbb_worker):
+    """start defaults to 0; start + 20 == duration is still accepted."""
+    base, fake, _, _ = bbb_worker
+    assert _bbb(base).status_code == 200
+    assert _arg(fake.commands[1], "-ss") == "0"
+    fake.commands.clear()
+    assert _bbb(base, start=10).status_code == 200
+
+
+@pytest.mark.parametrize("overrides", [
+    {"start": -1}, {"start": 86_401}, {"start": "0"}, {"start": True}, {"start": 1.5},
+    {"output_file": "out.mkv"}, {"output_file": "../out.mp4"}, {"output_file": None},
+    {"input_video": "../outside.mp4"}, {"input_video": "/etc/passwd"},
+    {"input_video": "clip.txt"}, {"input_video": None},
+])
+def test_bbb_container_rejects_bad_input(bbb_worker, overrides):
+    """Every invalid parameter is a 400 and neither ffprobe nor ffmpeg runs."""
+    base, fake, _, _ = bbb_worker
+    assert _bbb(base, **overrides).status_code == 400
+    assert fake.commands == []
+
+
+def test_bbb_container_missing_input(bbb_worker):
+    base, fake, _, _ = bbb_worker
+    assert _bbb(base, input_video="missing.mov").status_code == 404
+    assert fake.commands == []
+
+
+@pytest.mark.parametrize("probe_stdout,status", [
+    (_source_probe("30.0"), 400),              # start 11 + 20 > 30
+    (_source_probe("60.0", audio=False), 400),  # no audio stream
+    ("not json", 200),                          # unreadable probe: generic failure
+    (json.dumps({"format": {}}), 200),
+])
+def test_bbb_container_checks_source(tmp_path, monkeypatch, probe_stdout, status):
+    """Out-of-range start, no audio or a bad probe: only ffprobe ran."""
+    fake = FakeFFmpegWithProbe(probe_stdout)
+    monkeypatch.setattr(ffmpeg_worker.subprocess, "run", fake)
+    server, base, videos_dir, _ = _start_worker(tmp_path, monkeypatch)
+    try:
+        (videos_dir / "clip.mov").write_bytes(b"fake video")
+        r = _bbb(base, start=11)
+        assert r.status_code == status and r.json()["success"] is False
+        assert [c[0] for c in fake.commands] == ["ffprobe"]
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_bbb_container_step_failure_stops_and_cleans_up(tmp_path, monkeypatch):
+    """A failing audio export: no mux, temp files deleted, generic error."""
+    class FailingMp3(FakeFFmpegWithProbe):
+        def __call__(self, cmd, **kwargs):
+            result = super().__call__(cmd, **kwargs)
+            if cmd[0] == "ffmpeg":
+                open(cmd[-1], "wb").close()      # the step "writes" its output
+            if "libmp3lame" in cmd:
+                return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="boom /x")
+            return result
+
+    fake = FailingMp3(_source_probe())
+    monkeypatch.setattr(ffmpeg_worker.subprocess, "run", fake)
+    server, base, videos_dir, data_dir = _start_worker(tmp_path, monkeypatch)
+    try:
+        (videos_dir / "clip.mov").write_bytes(b"fake video")
+        r = _bbb(base)
+        assert r.json() == {"success": False, "error": "FFmpeg operation failed"}
+        assert len(fake.commands) == 4            # probe, cut, aac, mp3 (failed)
+        assert list(data_dir.iterdir()) == []     # every temp file removed
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+                    reason="ffmpeg is only installed in the ffmpeg image")
+def test_bbb_container_real_ffmpeg(tmp_path, monkeypatch):
+    """2-second testsrc + stereo tone -> /video/bbb-container -> exactly 4 streams.
+
+    The cut length is lowered to 1 s for the 2-second clip (the real one is
+    20 s); the commands are otherwise the same as for Big Buck Bunny.
+    """
+    monkeypatch.setattr(ffmpeg_worker, "BBB_CUT_S", 1)
+    server, base, videos_dir, data_dir = _start_worker(tmp_path, monkeypatch)
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error",
+             "-f", "lavfi", "-i", "testsrc=duration=2:size=160x120:rate=25",
+             "-f", "lavfi", "-i", "sine=frequency=440:duration=2:sample_rate=48000",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-ac", "2", "-shortest", str(videos_dir / "testsrc.mp4")],
+            check=True, timeout=30)
+        r = _bbb(base, input_video="testsrc.mp4", start=1)
+        assert r.status_code == 200 and r.json() == {"success": True}
+        # only the output is left in the shared dir
+        assert [p.name for p in data_dir.iterdir()] == ["out.mp4"]
+
+        probe = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "stream=codec_type,codec_name,channels:stream_tags=handler_name"
+             ":stream_disposition=default:format=duration",
+             "-of", "json", str(data_dir / "out.mp4")],
+            capture_output=True, text=True, check=True, timeout=30)
+        info = json.loads(probe.stdout)
+        streams = info["streams"]
+        assert len(streams) == 4
+        assert [s["codec_type"] for s in streams] == ["video", "audio", "audio", "audio"]
+        assert streams[0]["codec_name"] == "h264"
+        assert [(s["codec_name"], s["channels"]) for s in streams[1:]] == \
+            [("aac", 1), ("mp3", 2), ("ac3", 2)]
+        assert [s["tags"]["handler_name"] for s in streams[1:]] == \
+            ["AAC mono", "MP3 stereo 96k", "AC3"]
+        assert [s["disposition"]["default"] for s in streams[1:]] == [1, 0, 0]
+        assert 0.9 <= float(info["format"]["duration"]) <= 1.2
     finally:
         server.shutdown()
         server.server_close()

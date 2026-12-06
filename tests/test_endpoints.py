@@ -1054,3 +1054,172 @@ def test_ffmpeg_client_probe_video_calls_worker(tmp_path, status, body, ok):
             with pytest.raises(RuntimeError):
                 fc.probe_video("clip.mp4")
     assert list(tmp_path.iterdir()) == []      # nothing written to the shared dir
+
+
+# ============================================================
+# S2 Ex 5: POST /video/bbb-container
+# ============================================================
+
+def _bbb_probe(duration="30.000000", audio=True):
+    """ffprobe-like JSON of a source clip (what client.probe_video returns)."""
+    streams = [{"index": 0, "codec_type": "video", "codec_name": "h264"}]
+    if audio:
+        streams.append({"index": 1, "codec_type": "audio", "codec_name": "aac",
+                        "channels": 6})
+    return {"format": {"duration": duration, "nb_streams": len(streams)},
+            "streams": streams}
+
+
+@pytest.mark.parametrize("start", [0, 10])     # 10 + 20 == 30: the last valid start
+@patch(VIDEO_CLIENT_PATCH)
+def test_bbb_container_success(mock_get_client, start, videos):
+    """The packaged MP4 is returned as a download and deleted afterwards."""
+    _, data_dir = videos
+    out = _fake_output(data_dir, b"mp4 with 4 tracks")
+    mock = mock_get_client.return_value
+    mock.probe_video.return_value = _bbb_probe()
+    mock.bbb_container.return_value = out
+    response = client.post("/video/bbb-container",
+                           params={"video": "clip.mp4", "start": start})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    assert f'filename="clip_{start}s_20s_4tracks.mp4"' in \
+        response.headers["content-disposition"]
+    assert response.content == b"mp4 with 4 tracks"
+    mock.bbb_container.assert_called_once_with("clip.mp4", start)
+    assert not out.exists()   # background task removed the temp file
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_bbb_container_default_start(mock_get_client, videos):
+    """start defaults to 0."""
+    mock = mock_get_client.return_value
+    mock.probe_video.return_value = _bbb_probe()
+    mock.bbb_container.return_value = _fake_output(videos[1])
+    assert client.post("/video/bbb-container", params={"video": "clip.mp4"}).status_code == 200
+    mock.bbb_container.assert_called_once_with("clip.mp4", 0)
+
+
+@pytest.mark.parametrize("start,duration", [(11, "30.0"), (0, "19.9"), (600, "596.46")])
+@patch(VIDEO_CLIENT_PATCH)
+def test_bbb_container_start_out_of_range(mock_get_client, start, duration, videos):
+    """start + 20 s beyond the end of the video: 400, the job never runs."""
+    mock = mock_get_client.return_value
+    mock.probe_video.return_value = _bbb_probe(duration)
+    response = client.post("/video/bbb-container",
+                           params={"video": "clip.mp4", "start": start})
+    assert response.status_code == 400
+    assert "must not exceed the video duration" in response.json()["detail"]
+    mock.bbb_container.assert_not_called()
+
+
+@pytest.mark.parametrize("params", [{"start": -1}, {"start": 86_401}, {"start": "abc"},
+                                    {"start": 1.5}])
+@patch(VIDEO_CLIENT_PATCH)
+def test_bbb_container_invalid_start(mock_get_client, params, videos):
+    """start outside 0..86400 or not an int: 422 before any worker call."""
+    response = client.post("/video/bbb-container", params={"video": "clip.mp4", **params})
+    assert response.status_code == 422
+    mock_get_client.return_value.probe_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_bbb_container_unknown_video(mock_get_client, videos):
+    """A valid name that does not exist in /videos: 404."""
+    response = client.post("/video/bbb-container", params={"video": "missing.mp4"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Video not found"}
+    mock_get_client.return_value.probe_video.assert_not_called()
+    mock_get_client.return_value.bbb_container.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["../secret.mp4", "/etc/passwd", "notes.txt"])
+@patch(VIDEO_CLIENT_PATCH)
+def test_bbb_container_invalid_name(mock_get_client, name, videos):
+    """Only plain video names inside /videos are accepted."""
+    response = client.post("/video/bbb-container", params={"video": name})
+    assert response.status_code == 400
+    mock_get_client.return_value.bbb_container.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_bbb_container_no_audio(mock_get_client, videos):
+    """A source without audio cannot give 3 audio tracks: 400."""
+    mock = mock_get_client.return_value
+    mock.probe_video.return_value = _bbb_probe(audio=False)
+    response = client.post("/video/bbb-container", params={"video": "clip.mp4"})
+    assert response.status_code == 400
+    mock.bbb_container.assert_not_called()
+
+
+@pytest.mark.parametrize("probe_effect,job_effect", [
+    (RuntimeError("FFmpeg /video/probe failed: HTTP 500 /videos/clip.mp4"), None),
+    ({"format": {}, "streams": []}, None),                     # no duration
+    (None, RuntimeError("FFmpeg /video/bbb-container failed: /data/bbb_x_video.mp4")),
+])
+@patch(VIDEO_CLIENT_PATCH)
+def test_bbb_container_worker_failure_is_generic(mock_get_client, probe_effect,
+                                                 job_effect, videos):
+    """Probe or worker failure: 502 with a fixed message, no paths leaked."""
+    mock = mock_get_client.return_value
+    if isinstance(probe_effect, Exception):
+        mock.probe_video.side_effect = probe_effect
+    else:
+        mock.probe_video.return_value = probe_effect or _bbb_probe()
+    if job_effect is not None:
+        mock.bbb_container.side_effect = job_effect
+    response = client.post("/video/bbb-container", params={"video": "clip.mp4"})
+    assert response.status_code == 502
+    assert response.json()["detail"] in ("Video probe failed", "Video processing failed")
+    assert "/data" not in response.text and "/videos" not in response.text
+
+
+def test_ffmpeg_client_bbb_container_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).bbb_container("clip.mp4")
+
+
+@pytest.mark.parametrize("status,body,write_output", [
+    (200, {"success": True}, True),
+    (500, {"success": False}, False),
+    (400, {"success": False, "error": "start + 20 s exceeds the video duration"}, False),
+    (200, {"success": True}, False),       # success but no output file
+])
+def test_ffmpeg_client_bbb_container_calls_worker(tmp_path, status, body, write_output):
+    """The client sends only names and numbers; on failure no file is left."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/bbb-container"
+        assert set(json) == {"input_video", "output_file", "start"}
+        assert (json["input_video"], json["start"]) == ("clip.mp4", 7)
+        assert timeout == FFmpegClient.BBB_HTTP_TIMEOUT_S
+        if write_output:
+            (tmp_path / json["output_file"]).write_bytes(b"mp4")
+        response = MagicMock(status_code=status)
+        response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if write_output:
+            out = fc.bbb_container("clip.mp4", 7)
+            assert out.read_bytes() == b"mp4" and out.parent == tmp_path
+        else:
+            with pytest.raises(RuntimeError):
+                fc.bbb_container("clip.mp4", 7)
+            assert list(tmp_path.iterdir()) == []
+
+
+def test_ffmpeg_client_bbb_container_unreachable(tmp_path):
+    """Connection errors become RuntimeError."""
+    import requests as real_requests
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+    with patch("services.ffmpeg_client.requests.post",
+               side_effect=real_requests.ConnectionError("down")):
+        with pytest.raises(RuntimeError):
+            fc.bbb_container("clip.mp4")

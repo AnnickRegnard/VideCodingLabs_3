@@ -1,0 +1,33 @@
+$ ffprobe -hide_banner /videos/bbb_20s.mp4
+Input #0, mov,mp4,m4a,3gp,3g2,mj2, from '/videos/bbb_20s.mp4':
+  Metadata:
+    major_brand     : isom
+    minor_version   : 512
+    compatible_brands: isomdby1iso2avc1mp41
+    encoder         : Lavf59.27.100
+  Duration: 00:00:20.02, start: 0.000000, bitrate: 1909 kb/s
+  Stream #0:0[0x1](eng): Video: h264 (High) (avc1 / 0x31637661), yuv420p(tv, bt709, progressive), 1280x720, 1324 kb/s, 24 fps, 24 tbr, 12288 tbn (default)
+    Metadata:
+      handler_name    : Apple Video Media Handler
+      vendor_id       : [0][0][0][0]
+      encoder         : Lavc59.37.100 libx264
+  Stream #0:1[0x2](eng): Audio: aac (LC) (mp4a / 0x6134706D), 48000 Hz, mono, fltp, 97 kb/s (default)
+    Metadata:
+      handler_name    : AAC mono
+      vendor_id       : [0][0][0][0]
+  Stream #0:2[0x3](und): Audio: mp3 (mp4a / 0x6134706D), 48000 Hz, stereo, fltp, 96 kb/s
+    Metadata:
+      handler_name    : MP3 stereo 96k
+      vendor_id       : [0][0][0][0]
+  Stream #0:3[0x4](und): Audio: ac3 (ac-3 / 0x332D6361), 48000 Hz, 5.1(side), fltp, 384 kb/s
+    Metadata:
+      handler_name    : AC3
+      vendor_id       : [0][0][0][0]
+    Side data:
+      audio service type: main
+
+$ ffprobe -v error -show_entries stream=index,codec_type,codec_name,channels,bit_rate:stream_tags=handler_name:stream_disposition=default -of compact /videos/bbb_20s.mp4
+stream|index=0|codec_name=h264|codec_type=video|bit_rate=1324220|disposition:default=1|tag:handler_name=Apple Video Media Handler
+stream|index=1|codec_name=aac|codec_type=audio|channels=1|bit_rate=97180|disposition:default=1|tag:handler_name=AAC mono
+stream|index=2|codec_name=mp3|codec_type=audio|channels=2|bit_rate=96000|disposition:default=0|tag:handler_name=MP3 stereo 96k
+stream|index=3|codec_name=ac3|codec_type=audio|channels=6|bit_rate=384000|disposition:default=0|tag:handler_name=AC3|side_data|

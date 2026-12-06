@@ -14,6 +14,7 @@ import sys
 import tempfile
 import time
 import os
+import uuid
 import shutil
 from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
 from urllib.parse import urlparse, parse_qs
@@ -93,6 +94,25 @@ VIDEO_CHROMA_CRF = 23
 # POST /video/probe (S2 Ex 4): ffprobe only reads headers, so it gets a short
 # timeout. Its JSON is returned (without the file path) for the API to parse.
 VIDEO_PROBE_TIMEOUT_S = 15
+
+# POST /video/bbb-container (S2 Ex 5): a 20 s cut of the source packaged as
+# one MP4 with the video + three audio tracks. Each step is a fixed command:
+# (a) cut the video (re-encoded for an exact cut, no audio), (b) export the
+# audio of the same 20 s three times, (c) mux everything with stream copy.
+BBB_CUT_S = 20
+# (temp file suffix, encoder options, track title). Source audio of BBB is
+# AAC LC 5.1 at ~438 kb/s, so MP3 stereo 96k is a clearly lower bitrate.
+# AC3 keeps the source channel layout (5.1 for BBB); 384k is the usual
+# DVD bitrate for 5.1 AC3 (192k would be only 32 kb/s per channel).
+BBB_AUDIO_TRACKS = (
+    (".m4a", ["-c:a", "aac", "-ac", "1", "-b:a", "96k"], "AAC mono"),
+    (".mp3", ["-c:a", "libmp3lame", "-ac", "2", "-b:a", "96k"], "MP3 stereo 96k"),
+    (".ac3", ["-c:a", "ac3", "-b:a", "384k"], "AC3"),
+)
+# Audio-only encodes and the stream-copy mux of 20 s take a few seconds;
+# the video cut uses VIDEO_FFMPEG_TIMEOUT_S. Worst case for the whole
+# operation: 15 + 90 + 3 x 30 + 30 = 225 s (the API client waits longer).
+BBB_STEP_TIMEOUT_S = 30
 
 # GET /version: the version token from the first line of `ffmpeg -version`
 # ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a short token made of
@@ -236,6 +256,8 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._handle_video_chroma(data)
         elif path == "/video/probe":
             self._handle_video_probe(data)
+        elif path == "/video/bbb-container":
+            self._handle_video_bbb_container(data)
         else:
             self._send_error(404, f"Unknown endpoint: {path}")
 
@@ -571,6 +593,138 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             return
         fmt.pop("filename", None)   # never send container paths back (Ex 10, H)
         self._send_json({"success": True, "probe": {"format": fmt, "streams": streams}})
+
+    def _handle_video_bbb_container(self, data):
+        """Cut 20 s of a source video and package video + 3 audio tracks (S2 Ex 5).
+
+        Input: {"input_video": name in VIDEOS_DIR, "output_file": .mp4 name
+        in DATA_DIR, "start": int seconds (default 0)}. The source must have
+        an audio stream and start + BBB_CUT_S must not exceed its duration
+        (both read with a fixed ffprobe). Steps, each a fixed command:
+          a) cut: [start, start + 20 s) re-encoded with libx264 veryfast
+             (frame-exact cut), no audio
+          b) export the audio of the same 20 s as AAC mono, MP3 stereo and AC3
+          c) package: -map the video + the 3 audio files into one MP4 with
+             stream copy, a name per audio track (handler_name), the first audio
+             track default, +faststart
+        The intermediate files get uuid names in DATA_DIR and are always
+        deleted; only output_file is left (on success).
+        """
+        start = self._int_param({"start": data.get("start", 0)}, "start",
+                                0, VIDEO_START_MAX_S)
+        if start is None:
+            return
+        output_name = data.get("output_file")
+        if not isinstance(output_name, str) or not output_name.lower().endswith(".mp4"):
+            self._send_error(400, "output_file must end with .mp4")
+            return
+        input_path = safe_video_path(data.get("input_video"))
+        output_path = safe_path(output_name)
+        if input_path is None or output_path is None:
+            self._send_error(400, "File names must be plain names inside the video/shared directory")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+
+        source = self._probe_duration_and_audio(input_path)
+        if source is None:
+            self._send_result({"success": False, "error": "ffprobe of the source failed"})
+            return
+        duration, has_audio = source
+        cut_s = BBB_CUT_S
+        if start + cut_s > duration:
+            self._send_error(400, f"start + {cut_s} s exceeds the video duration")
+            return
+        if not has_audio:
+            self._send_error(400, "The video has no audio stream")
+            return
+
+        # Unique intermediate names for this request (concurrent requests
+        # never share files); safe_path gives their resolved paths in DATA_DIR
+        run_id = uuid.uuid4().hex
+        video_tmp = safe_path(f"bbb_{run_id}_video.mp4")
+        audio_tmps = [safe_path(f"bbb_{run_id}_audio{i}{suffix}")
+                      for i, (suffix, _, _) in enumerate(BBB_AUDIO_TRACKS)]
+        try:
+            result = self._bbb_container_steps(input_path, start, cut_s,
+                                               video_tmp, audio_tmps, output_path)
+        finally:
+            for path in (video_tmp, *audio_tmps):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+        self._send_result(result)
+
+    def _bbb_container_steps(self, input_path, start, cut_s, video_tmp, audio_tmps,
+                             output_path):
+        """Run steps a), b), c) of /video/bbb-container; return the last result.
+
+        Stops at the first failing step. All values come from the worker
+        (validated ints, resolved paths, the BBB_AUDIO_TRACKS constants).
+        """
+        # -ss/-t before -i: only the segment is decoded; with re-encoding
+        # ffmpeg drops the frames before `start`, so the cut is exact
+        segment = ["-ss", str(start), "-t", str(cut_s), "-i", input_path]
+        limits = ["-fs", str(VIDEO_MAX_OUTPUT_BYTES)]
+
+        # a) cut: first video stream only, no audio, no timecode track
+        cmd = ["ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS, *segment,
+               "-map", "0:v:0", "-an",
+               "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+               "-pix_fmt", "yuv420p", "-write_tmcd", "0", *limits, video_tmp]
+        result = self._run_ffmpeg(cmd, timeout=VIDEO_FFMPEG_TIMEOUT_S)
+        if not result.get("success"):
+            return result
+
+        # b) export the first audio stream of the same segment three times
+        for (_, codec_opts, _), audio_tmp in zip(BBB_AUDIO_TRACKS, audio_tmps):
+            cmd = ["ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS, *segment,
+                   "-map", "0:a:0", "-vn", *codec_opts, *limits, audio_tmp]
+            result = self._run_ffmpeg(cmd, timeout=BBB_STEP_TIMEOUT_S)
+            if not result.get("success"):
+                return result
+
+        # c) package: stream copy (no re-encoding) of input 0's video and
+        # inputs 1..3's audio, one name per audio track, only a:0 default.
+        # The name goes in handler_name: ffmpeg 5.1's mp4 muxer silently
+        # drops a per-stream "title" tag, but writes handler_name into the
+        # track's hdlr box, which ffprobe and players (VLC, mpv) show.
+        cmd = ["ffmpeg", "-y", "-loglevel", "error"]
+        for path in (video_tmp, *audio_tmps):
+            cmd += [*INPUT_OPTS, "-i", path]
+        cmd += ["-map", "0:v:0"]
+        for i in range(len(audio_tmps)):
+            cmd += ["-map", f"{i + 1}:a:0"]
+        cmd += ["-c", "copy"]
+        for i, (_, _, title) in enumerate(BBB_AUDIO_TRACKS):
+            cmd += [f"-metadata:s:a:{i}", f"handler_name={title}",
+                    f"-disposition:a:{i}", "default" if i == 0 else "0"]
+        cmd += ["-movflags", "+faststart", *limits, output_path]
+        return self._run_ffmpeg(cmd, timeout=BBB_STEP_TIMEOUT_S)
+
+    def _probe_duration_and_audio(self, path):
+        """(duration in s, has an audio stream) of a source video, or None.
+
+        Fixed ffprobe command on a path the worker resolved itself.
+        """
+        cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+               "-show_entries", "format=duration:stream=codec_type",
+               "-of", "json", path]
+        result = self._run_ffmpeg(cmd, timeout=VIDEO_PROBE_TIMEOUT_S)
+        if not result.get("success"):
+            return None
+        try:
+            probe = json.loads(result.get("stdout") or "")
+            duration = float(probe["format"]["duration"])
+            has_audio = any(isinstance(s, dict) and s.get("codec_type") == "audio"
+                            for s in probe.get("streams", []))
+        except (ValueError, KeyError, TypeError, AttributeError):
+            logger.warning("ffprobe output not recognised: %r",
+                           (result.get("stdout") or "")[:200])
+            return None
+        return duration, has_audio
 
     def _probe_video(self, path):
         """pix_fmt, width, height, frames, duration and size of a video, or None.

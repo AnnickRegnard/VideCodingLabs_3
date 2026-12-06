@@ -176,9 +176,39 @@ Time budget: a few minutes. If any single command would take more than ~2 minute
 
 **Prompt(s):**
 
+````text
+Exercise 5 of the S2 lab: The BBB container. Statement: "Cut BBB into a 20 seconds video. Export its audio as AAC mono, as MP3 stereo with a lower bitrate, and as AC3. Package the video + the 3 audio tracks in a single .mp4 with FFmpeg." Deliver: endpoint + ffprobe output of the final MP4 showing 4 tracks. Follow AI_CONTEXT.md and reuse the /videos plumbing.
+
+1. First check the source audio with the existing probe operation (codec, channels, bitrate), so "MP3 with a lower bitrate" is really lower than the source. Tell me the values.
+2. New fixed worker operation, done in clear steps that mirror the statement (each a fixed ffmpeg command, all files on the shared volume with unique names, cleaned up at the end):
+   a) cut: 20 s from a start time (default 0, validated so start + 20 ≤ video duration), video re-encoded with libx264 preset veryfast for an exact cut, no audio
+   b) export audio from the same 20 s into three files: AAC mono (-ac 1, e.g. 96k), MP3 stereo (libmp3lame, -ac 2, bitrate lower than the source, e.g. 96k), AC3 (e.g. 192k)
+   c) package: mux the cut video + the 3 audio files into one MP4 with -map, stream copy (no re-encoding), add a title per audio track ("AAC mono", "MP3 stereo 96k", "AC3"), only the first audio track marked default, and -movflags +faststart.
+   Check that the MP4 muxer accepts MP3 and AC3 in this ffmpeg build; if not, tell me before working around it.
+3. API: POST /video/bbb-container?video=<name>&start=<s> returning the final MP4 as a download, temp files deleted afterwards.
+4. Tests: API tests with the client mocked (success, start out of range, unknown video), and a worker test on a 2-second lavfi testsrc + sine-audio clip that checks the output has exactly 4 streams (1 video + 3 audio with the right codecs and channel counts).
+5. Verify for real in compose: call the endpoint on big_buck_bunny_720p_h264.mov and save the result on the host as videos/bbb_20s.mp4 (e.g. curl.exe -o). Then run ffprobe on it in the worker and save the output to docs/ex05_ffprobe_output.txt: first the normal `ffprobe -hide_banner` output (the stream list readable by a human), then a short `-show_entries stream=index,codec_type,codec_name,channels,bit_rate:stream_tags=title -of compact` summary. Also call GET /video/info on bbb_20s.mp4 and confirm duration ≈ 20 s and 4 streams.
+6. Log my prompt in PROMPTS.md → Exercise 5 (with the agent-log link), add the endpoint with a curl.exe example to the README, update the status table, run the full test suite once, and propose the commit "feat(s2-ex5): BBB 20 s container with video + 3 audio tracks". Wait for my OK.
+
+Time budget: a few minutes. If any single command would take more than ~2 minutes, stop and tell me.
+````
+
 **Agent log:**
 
+- [Full Claude Code conversation for exercise 5](docs/agent_logs/ex05_bbb_container_log.txt)
+
 **Verification:**
+
+- Source audio (via `GET /video/info`, i.e. the existing `/video/probe` operation): **AAC LC, 6 channels (5.1), 48 kHz, 437.6 kbit/s** → MP3 stereo 96k is clearly lower. AAC mono 96k likewise.
+- MP4 muxer of this build (ffmpeg 5.1.9, Debian bookworm): a test mux of h264 + aac + mp3 + ac3 into `.mp4` works, so no workaround was needed for the codecs.
+- Deviation found while testing: ffmpeg 5.1's mp4 muxer **silently drops a per-stream `title` tag**, in mp4 and mov alike (also with `-movflags use_metadata_tags`). The track names are written as `handler_name` instead (stored in each track's `hdlr` box, shown by ffprobe and players such as VLC/mpv). The ffprobe summary therefore lists `stream_tags=handler_name` (plus `stream_disposition=default`) instead of `stream_tags=title`.
+- AC3 keeps the source channel layout (5.1) at 384 kbit/s instead of the suggested 192k: 192k for 5.1 is only 32 kbit/s per channel (384k is the usual DVD rate for 5.1 AC3).
+- Targeted tests in the API container: `pytest tests/test_video_worker.py tests/test_endpoints.py -k bbb` → 44 passed, 1 skipped (real-ffmpeg test).
+- Worker tests with **real ffmpeg** in a throwaway ffmpeg container (same command as Exercise 2) → 87 passed. `test_bbb_container_real_ffmpeg`: 2-second 160x120 `testsrc` + stereo sine clip, cut length lowered to 1 s for the short clip → exactly 4 streams: h264 + aac 1 ch + mp3 2 ch + ac3 2 ch, names "AAC mono" / "MP3 stereo 96k" / "AC3", default only on the first audio track, only `out.mp4` left in the shared dir.
+- Live in compose: `POST /video/bbb-container?video=big_buck_bunny_720p_h264.mov&start=0` → HTTP 200 in **4.3 s**, 4,778,655 bytes, saved as `videos/bbb_20s.mp4` (gitignored); `/data` empty afterwards (no `bbb_*` temp file left). `start=580` → 400 `start + 20 s must not exceed the video duration (596.5 s)`.
+- ffprobe of the result: [docs/ex05_ffprobe_output.txt](docs/ex05_ffprobe_output.txt) — duration 00:00:20.02, 4 streams: h264 High 1280x720 24 fps 1324 kb/s (default) / aac LC mono 97 kb/s (default) / mp3 stereo 96 kb/s / ac3 5.1(side) 384 kb/s.
+- `GET /video/info?video=bbb_20s.mp4` → `duration_s` 20.017, `nb_streams` 4, video 480 frames (20.0 s × 24 fps), audio aac 1 ch / mp3 2 ch / ac3 6 ch.
+- Full suite: `docker compose run --rm api pytest --cov=app --cov=services` → **434 passed, 4 skipped, 91 % coverage** (`app/routers/video.py` 100 %).
 
 **Manual fixes:**
 
