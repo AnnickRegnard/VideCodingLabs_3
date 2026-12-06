@@ -362,6 +362,35 @@ class FFmpegClient:
     # Battle: JPEG vs JPEG2000
     # ============================================================
 
+    # Longer than VIDEO_PROBE_TIMEOUT_S (15 s) in the worker
+    PROBE_HTTP_TIMEOUT_S = 30
+
+    def probe_video(self, video: str) -> Dict[str, Any]:
+        """ffprobe a source video through the worker's /video/probe (S2 Ex 4).
+
+        Returns ffprobe's JSON as {"format": {...}, "streams": [...]} (no file
+        path in it). Parse it with services.video_info.summarize_probe.
+        Nothing is written to the shared data dir.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        try:
+            response = requests.post(f"{self.base_url}/video/probe",
+                                     json={"input_video": video},
+                                     timeout=self.PROBE_HTTP_TIMEOUT_S)
+            result = response.json()
+        except (requests.RequestException, ValueError) as e:
+            raise RuntimeError(f"FFmpeg worker /video/probe unreachable: {e}") from e
+        probe = result.get("probe") if isinstance(result, dict) else None
+        # probe checked first: if it is a dict, result is a dict too
+        if not isinstance(probe, dict) or response.status_code != 200 \
+                or not result.get("success"):
+            raise RuntimeError(f"FFmpeg /video/probe failed: HTTP {response.status_code}")
+        return probe
+
     # The worker only offers fixed operations (Ex 10, A): the client sends
     # file names and numbers, never ffmpeg arguments.
     J2K_LEVEL_MAX = 100_000   # must match J2K_LEVEL_MAX in ffmpeg_worker.py

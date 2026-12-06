@@ -946,3 +946,111 @@ def test_ffmpeg_client_chroma_video_calls_worker(tmp_path, status, body, write_o
             with pytest.raises(RuntimeError):
                 fc.chroma_video("clip.mp4", "4:2:2", 3, 4)
             assert list(tmp_path.iterdir()) == []
+
+
+# ============================================================
+# S2 Ex 4: GET /video/info
+# ============================================================
+
+INFO_PROBE = {
+    "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration": "10.000000",
+               "size": "1250000", "bit_rate": "1000000", "nb_streams": 2},
+    "streams": [
+        {"index": 0, "codec_type": "video", "codec_name": "h264", "profile": "High",
+         "level": 31, "width": 1280, "height": 720, "avg_frame_rate": "24/1",
+         "pix_fmt": "yuv420p", "bit_rate": "870000", "nb_frames": "240"},
+        {"index": 1, "codec_type": "audio", "codec_name": "aac", "profile": "LC",
+         "channels": 2, "channel_layout": "stereo", "sample_rate": "48000",
+         "bit_rate": "128000"},
+    ],
+}
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_info_success(mock_get_client, videos):
+    """The worker's ffprobe JSON is summarised: container, video, audio."""
+    mock_get_client.return_value.probe_video.return_value = INFO_PROBE
+    response = client.get("/video/info", params={"video": "clip.mp4"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["file"] == "clip.mp4"
+    assert body["container"]["bit_rate_kbps"] == 1000.0
+    assert body["container"]["nb_streams"] == 2
+    video = body["video"]
+    assert (video["codec"], video["profile"], video["level"]) == ("h264", "High", "3.1")
+    assert (video["fps"], video["pix_fmt"], video["nb_frames"]) == (24.0, "yuv420p", 240)
+    assert video["color_space"] is None            # not in the probe -> null
+    assert body["audio"][0]["sample_rate_hz"] == 48000
+    mock_get_client.return_value.probe_video.assert_called_once_with("clip.mp4")
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_info_no_streams(mock_get_client, videos):
+    """A probe without streams: video null, audio empty, still 200."""
+    mock_get_client.return_value.probe_video.return_value = {"format": {}, "streams": []}
+    body = client.get("/video/info", params={"video": "clip.mp4"}).json()
+    assert body["video"] is None and body["audio"] == []
+    assert body["container"]["nb_streams"] == 0
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_info_unknown_and_invalid_video(mock_get_client, videos):
+    """Unknown video: 404; path tricks: 400; missing param: 422; worker not called."""
+    response = client.get("/video/info", params={"video": "missing.mp4"})
+    assert response.status_code == 404 and response.json() == {"detail": "Video not found"}
+    for bad in ("../secret.mp4", "notes.txt"):
+        response = client.get("/video/info", params={"video": bad})
+        assert response.status_code == 400
+    assert client.get("/video/info").status_code == 422
+    mock_get_client.return_value.probe_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_info_worker_failure_is_generic(mock_get_client, videos):
+    """Worker failure: 502 with a fixed message, no internal details."""
+    mock_get_client.return_value.probe_video.side_effect = RuntimeError(
+        "FFmpeg /video/probe failed: HTTP 500 /videos/clip.mp4")
+    response = client.get("/video/info", params={"video": "clip.mp4"})
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Video probe failed"}
+
+
+def test_ffmpeg_client_probe_video_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).probe_video("clip.mp4")
+
+
+@pytest.mark.parametrize("status,body,ok", [
+    (200, {"success": True, "probe": INFO_PROBE}, True),
+    (200, {"success": True}, False),                   # no probe
+    (200, {"success": True, "probe": "text"}, False),
+    (200, {"success": False, "probe": INFO_PROBE}, False),
+    (404, {"success": False, "error": "Input video not found"}, False),
+    (200, ["not", "a", "dict"], False),
+    (200, ValueError("no JSON"), False),
+])
+def test_ffmpeg_client_probe_video_calls_worker(tmp_path, status, body, ok):
+    """The client sends only the video name; anything but a probe dict raises."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/probe"
+        assert json == {"input_video": "clip.mp4"}
+        response = MagicMock(status_code=status)
+        if isinstance(body, Exception):
+            response.json.side_effect = body
+        else:
+            response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if ok:
+            assert fc.probe_video("clip.mp4") == INFO_PROBE
+        else:
+            with pytest.raises(RuntimeError):
+                fc.probe_video("clip.mp4")
+    assert list(tmp_path.iterdir()) == []      # nothing written to the shared dir

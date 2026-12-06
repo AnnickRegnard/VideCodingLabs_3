@@ -3,7 +3,7 @@
 Defines request/response models for validation and documentation.
 """
 from pydantic import BaseModel, Field, field_validator
-from typing import Annotated, List, Union
+from typing import Annotated, List, Optional, Union
 
 # Most pixels accepted by /color/rgb-to-yuv in one request (Ex 10, F).
 # The endpoint converts individual pixels; whole images go to /image/*.
@@ -120,6 +120,58 @@ class ChromaCompareResponse(BaseModel):
     frames: int = Field(..., description="Number of encoded frames")
     encoder: str = Field(..., description="Encoder settings, identical for every mode")
     modes: List[ChromaModeResult] = Field(..., description="4:4:4, 4:2:2, 4:2:0 results")
+
+
+class ProbeContainer(BaseModel):
+    """Container (format) part of GET /video/info (S2 Ex 4)."""
+    format_name: Optional[str] = Field(None, description="ffprobe format name, e.g. mov,mp4,m4a,3gp,3g2,mj2")
+    format_long_name: Optional[str] = Field(None, description="Long format name")
+    duration_s: Optional[float] = Field(None, description="Duration in seconds")
+    size_bytes: Optional[int] = Field(None, description="File size in bytes")
+    bit_rate_kbps: Optional[float] = Field(None, description="Overall bitrate in kbit/s")
+    nb_streams: Optional[int] = Field(None, description="Number of streams (tracks)")
+
+
+class ProbeVideoStream(BaseModel):
+    """First video stream in GET /video/info (null fields: not reported by ffprobe)."""
+    index: Optional[int] = Field(None, description="Stream index in the file")
+    codec: Optional[str] = Field(None, description="Codec name, e.g. h264")
+    codec_long_name: Optional[str] = None
+    profile: Optional[str] = Field(None, description="Codec profile, e.g. High")
+    level: Optional[str] = Field(None, description="Codec level, e.g. 3.1 (H.264 level_idc 31)")
+    width: Optional[int] = None
+    height: Optional[int] = None
+    display_aspect_ratio: Optional[str] = None
+    fps: Optional[float] = Field(None, description="avg_frame_rate (else r_frame_rate) as a number")
+    pix_fmt: Optional[str] = Field(None, description="Pixel format, e.g. yuv420p")
+    bit_rate_kbps: Optional[float] = Field(None, description="Video bitrate in kbit/s")
+    nb_frames: Optional[int] = Field(None, description="Frame count from the container, if stored")
+    duration_s: Optional[float] = None
+    color_range: Optional[str] = None
+    color_space: Optional[str] = None
+    color_transfer: Optional[str] = None
+    color_primaries: Optional[str] = None
+
+
+class ProbeAudioStream(BaseModel):
+    """One audio stream in GET /video/info."""
+    index: Optional[int] = Field(None, description="Stream index in the file")
+    codec: Optional[str] = Field(None, description="Codec name, e.g. aac")
+    codec_long_name: Optional[str] = None
+    profile: Optional[str] = Field(None, description="Codec profile, e.g. LC")
+    channels: Optional[int] = None
+    channel_layout: Optional[str] = Field(None, description="e.g. stereo, 5.1")
+    sample_rate_hz: Optional[int] = None
+    bit_rate_kbps: Optional[float] = None
+    duration_s: Optional[float] = None
+
+
+class VideoInfoResponse(BaseModel):
+    """Response for GET /video/info (S2 Ex 4)."""
+    file: str = Field(..., description="Source video name")
+    container: ProbeContainer
+    video: Optional[ProbeVideoStream] = Field(None, description="First video stream, null if none")
+    audio: List[ProbeAudioStream] = Field(..., description="All audio streams")
 
 
 class BattleCompressionResult(BaseModel):

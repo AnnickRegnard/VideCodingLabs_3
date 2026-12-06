@@ -4,6 +4,7 @@ GET  /video/list        names of the source videos in /videos
 POST /video/resolution  re-encode a segment of a video at another resolution (Ex 2)
 POST /video/chroma      re-encode a segment with 4:4:4 / 4:2:2 / 4:2:0 chroma (Ex 3)
 POST /video/chroma/compare  sizes of the same segment in the three modes (Ex 3)
+GET  /video/info        codec, profile/level, bitrate, fps, pix_fmt... via ffprobe (Ex 4)
 
 Source videos are referenced by plain file name only and resolved inside
 /videos (mounted read-only). FFmpeg runs only in the worker.
@@ -18,8 +19,10 @@ from starlette.background import BackgroundTask
 
 from app.errors import public_error
 from app.limits import image_job
-from app.schemas import ChromaCompareResponse, ChromaModeResult, VideoListResponse
+from app.schemas import (ChromaCompareResponse, ChromaModeResult, VideoInfoResponse,
+                         VideoListResponse)
 from services.ffmpeg_client import get_ffmpeg_client, list_videos, resolve_video
+from services.video_info import summarize_probe
 
 router = APIRouter(prefix="/video", tags=["video"])
 
@@ -242,3 +245,30 @@ def compare_chroma(
         width=width, height=height, frames=frames,
         encoder=CHROMA_ENCODER, modes=modes,
     )
+
+
+# ============================================================
+# S2 Ex 4: video info (ffprobe)
+# ============================================================
+
+# Plain `def` (the worker call blocks); no @image_job: ffprobe only reads
+# headers and the worker already caps concurrent ffmpeg/ffprobe processes
+@router.get("/info", response_model=VideoInfoResponse)
+def video_info(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+) -> VideoInfoResponse:
+    """Container and stream information of a source video, read with ffprobe.
+
+    Container: format, duration, size, overall bitrate, number of streams.
+    Video (first stream): codec, profile, level, resolution, fps, pix_fmt,
+    bitrate, frame count and colour info. Audio (every stream): codec,
+    profile, channels, layout, sample rate, bitrate. Values ffprobe does not
+    report are null.
+    """
+    source = _source_video(video)
+    try:
+        probe = get_ffmpeg_client().probe_video(source.name)
+    except Exception as e:
+        raise public_error(502, "Video probe failed", e)
+    return VideoInfoResponse(file=source.name, **summarize_probe(probe))

@@ -141,9 +141,34 @@ Time budget: a few minutes. If any single command would take more than ~2 minute
 
 **Prompt(s):**
 
+````text
+Exercise 4 of the S2 lab: Video info. Statement: "Create an endpoint that reads a video and returns at least 5 relevant data. Use ffprobe with JSON output: codec, profile/level, bitrate, fps, pix_fmt, duration…" Deliver: endpoint + an example JSON response. Follow AI_CONTEXT.md and reuse the /videos plumbing and safe name resolution.
+
+1. New fixed worker operation "probe": runs `ffprobe -v error -print_format json -show_format -show_streams` on a video from /videos (by name only), with a short timeout, and returns the parsed JSON. Design it so exercise 6 (track counter) can reuse it.
+2. Parsing in services/ (a pure function, easy to unit-test), returning a clean JSON:
+   - container: format name, duration (s), file size (bytes), overall bitrate (kbit/s), number of streams
+   - video stream: codec, profile, level (convert H.264 level 31 → "3.1"), width, height, fps (parse r_frame_rate/avg_frame_rate fractions safely, never with eval), pix_fmt, bitrate, number of frames if available, colour info if available
+   - audio stream(s): codec, profile, channels, channel layout, sample rate, bitrate
+   Missing fields → null, never crash.
+3. API: GET /video/info?video=<name> returning that JSON. 404 for an unknown video, generic error if the worker fails.
+4. Tests: unit tests for the parser with a canned ffprobe JSON (including missing fields and odd fractions like 0/0), API tests with the client mocked, and a worker test on a 1-second lavfi testsrc clip.
+5. Verify for real in compose: call GET /video/info on big_buck_bunny_720p_h264.mov and compare 3–4 values against a manual `ffprobe` run in the worker container. Save the real response, pretty-printed, as docs/ex04_video_info_example.json, and the manual ffprobe output used for checking as docs/ex04_ffprobe_raw.json.
+6. Log my prompt in PROMPTS.md → Exercise 4 (with the agent-log link), add the endpoint with a curl.exe example and a short excerpt of the response to the README, update the status table, run the full test suite once, and propose the commit "feat(s2-ex4): GET /video/info with ffprobe". Wait for my OK.
+
+Time budget: a few minutes. If any single command would take more than ~2 minutes, stop and tell me.
+````
+
 **Agent log:**
 
+- [Full Claude Code conversation for exercise 4](docs/agent_logs/ex04_video_info_log.txt)
+
 **Verification:**
+
+- Targeted tests in the API container: `pytest tests/test_video_info.py tests/test_video_worker.py tests/test_endpoints.py -k "info or probe"` → 74 passed, 1 skipped (real-ffprobe test; the API image has no ffmpeg).
+- Worker tests with **real ffmpeg** in a throwaway ffmpeg container (same command as Exercise 2) → 66 passed; `/video/probe` on a 1-second 320x240 25 fps `testsrc` + sine clip is summarised as h264 320x240, 25 fps, 25 frames, yuv420p, aac 44.1 kHz mono, 2 streams, no path in the answer.
+- Live in compose: `GET /video/info?video=big_buck_bunny_720p_h264.mov` → HTTP 200 in **0.15 s** (ffprobe 56 ms in the worker log). Saved as [docs/ex04_video_info_example.json](docs/ex04_video_info_example.json).
+- Compared with a manual `ffprobe -v error -print_format json -show_format -show_streams` in the worker container ([docs/ex04_ffprobe_raw.json](docs/ex04_ffprobe_raw.json)): codec h264 / profile Main / level 31 → "3.1" ✔, avg_frame_rate 24/1 → 24.0 ✔, video bit_rate 5146764 → 5146.8 kbit/s ✔, nb_frames 14315 ✔, format bit_rate 5589645 → 5589.6 kbit/s ✔, 3 streams (video, tmcd data, audio) ✔, audio aac LC 6 ch "5.1" 48000 Hz ✔.
+- Error cases live: `video=nope.mov` → 404 `Video not found`; `video=../etc/passwd.mp4` → 400 `Invalid video name`. `/data` empty (probe writes no file).
 
 **Manual fixes:**
 

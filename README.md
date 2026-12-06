@@ -81,6 +81,33 @@ Encodes the same segment in 4:4:4, 4:2:2 and 4:2:0 (same settings as above) and 
 curl.exe -X POST "http://127.0.0.1:8000/video/chroma/compare?video=big_buck_bunny_720p_h264.mov&duration=10"
 ```
 
+### `GET /video/info` (Exercise 4)
+
+Reads a video with `ffprobe` (JSON output) and returns a clean summary. Query param: `video` (plain file name from `/video/list`; 400 for paths, 404 if missing). Values ffprobe does not report are `null`.
+
+- **container**: format name, duration (s), file size (bytes), overall bitrate (kbit/s), number of streams
+- **video** (first video stream): codec, profile, level (H.264 `31` → `"3.1"`), width, height, fps, pix_fmt, bitrate, number of frames, colour range/space/transfer/primaries
+- **audio** (every audio stream): codec, profile, channels, channel layout, sample rate, bitrate
+
+```powershell
+curl.exe "http://127.0.0.1:8000/video/info?video=big_buck_bunny_720p_h264.mov"
+```
+
+Excerpt of the response on Big Buck Bunny (full: [docs/ex04_video_info_example.json](docs/ex04_video_info_example.json)):
+
+```json
+{
+  "file": "big_buck_bunny_720p_h264.mov",
+  "container": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "duration_s": 596.461667,
+                "size_bytes": 416751190, "bit_rate_kbps": 5589.6, "nb_streams": 3},
+  "video": {"codec": "h264", "profile": "Main", "level": "3.1", "width": 1280, "height": 720,
+            "fps": 24.0, "pix_fmt": "yuv420p", "bit_rate_kbps": 5146.8, "nb_frames": 14315,
+            "color_space": "bt709", "...": "..."},
+  "audio": [{"codec": "aac", "profile": "LC", "channels": 6, "channel_layout": "5.1",
+             "sample_rate_hz": 48000, "bit_rate_kbps": 437.6, "...": "..."}]
+}
+```
+
 ## Exercise status
 
 | Exercise | Topic | Endpoint(s) | Status |
@@ -88,7 +115,7 @@ curl.exe -X POST "http://127.0.0.1:8000/video/chroma/compare?video=big_buck_bunn
 | 1 | AI context file: [AI_CONTEXT.md](AI_CONTEXT.md), [with/without context comparison](docs/ex01_context_comparison.md) | `GET /version` (test task) | ✅ Done |
 | 2 | Resolution change of Big Buck Bunny (H.264/AAC MP4) | `POST /video/resolution`, `GET /video/list` | ✅ Done |
 | 3 | Chroma subsampling 4:4:4 / 4:2:2 / 4:2:0, [size comparison](docs/ex03_chroma_comparison.md) | `POST /video/chroma`, `POST /video/chroma/compare` | ✅ Done |
-| 4 | | | ⬜ To do |
+| 4 | Video info with ffprobe (codec, profile/level, bitrate, fps, pix_fmt…), [example response](docs/ex04_video_info_example.json) | `GET /video/info` | ✅ Done |
 | 5 | | | ⬜ To do |
 | 6 | | | ⬜ To do |
 | 7 | | | ⬜ To do |

@@ -90,6 +90,10 @@ VIDEO_FFMPEG_TIMEOUT_S = 90
 # map to pix_fmts only through PIX_FMT_BY_SUBSAMPLING (whitelist above).
 VIDEO_CHROMA_CRF = 23
 
+# POST /video/probe (S2 Ex 4): ffprobe only reads headers, so it gets a short
+# timeout. Its JSON is returned (without the file path) for the API to parse.
+VIDEO_PROBE_TIMEOUT_S = 15
+
 # GET /version: the version token from the first line of `ffmpeg -version`
 # ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a short token made of
 # these characters is ever sent back, never ffmpeg's raw output (Ex 10, H).
@@ -230,6 +234,8 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._handle_video_resize(data)
         elif path == "/video/chroma":
             self._handle_video_chroma(data)
+        elif path == "/video/probe":
+            self._handle_video_probe(data)
         else:
             self._send_error(404, f"Unknown endpoint: {path}")
 
@@ -527,6 +533,44 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._send_result({"success": False, "error": "ffprobe of the output failed"})
             return
         self._send_json({"success": True, **info})
+
+    def _handle_video_probe(self, data):
+        """ffprobe a source video and return its format and streams (S2 Ex 4).
+
+        Input: {"input_video": name} (a plain name in VIDEOS_DIR, same rules
+        as /video/resize). Fixed command: ffprobe -show_format -show_streams
+        as JSON, short timeout. The answer is {"success": true, "probe":
+        {"format": {...}, "streams": [...]}}; format.filename (the path inside
+        the container) is removed. Generic on purpose: the API picks what it
+        needs (services/video_info.py), so later exercises (e.g. counting
+        tracks) can reuse this operation.
+        """
+        input_path = safe_video_path(data.get("input_video"))
+        if input_path is None:
+            self._send_error(400, "input_video must be a plain video file name")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+        cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+               "-print_format", "json", "-show_format", "-show_streams", input_path]
+        result = self._run_ffmpeg(cmd, timeout=VIDEO_PROBE_TIMEOUT_S)
+        if not result.get("success"):
+            self._send_result(result)
+            return
+        try:
+            probe = json.loads(result.get("stdout") or "")
+            fmt = probe.get("format", {})
+            streams = probe.get("streams", [])
+            if not isinstance(fmt, dict) or not isinstance(streams, list):
+                raise ValueError("unexpected ffprobe JSON layout")
+        except (ValueError, AttributeError):
+            logger.warning("ffprobe output not recognised: %r",
+                           (result.get("stdout") or "")[:200])
+            self._send_result({"success": False, "error": "ffprobe output not recognised"})
+            return
+        fmt.pop("filename", None)   # never send container paths back (Ex 10, H)
+        self._send_json({"success": True, "probe": {"format": fmt, "streams": streams}})
 
     def _probe_video(self, path):
         """pix_fmt, width, height, frames, duration and size of a video, or None.

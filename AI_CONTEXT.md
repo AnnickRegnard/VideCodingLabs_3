@@ -12,7 +12,7 @@ does **today**. Where something is a rule for new work, it says so.
 - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-to-yuv`,
   `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encode`, `POST /battle`,
   `GET /version`, `GET /video/list`, `POST /video/resolution`, `POST /video/chroma`,
-  `POST /video/chroma/compare`.
+  `POST /video/chroma/compare`, `GET /video/info`.
 - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`, `errors.py`),
   `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py`, `tests/`.
 
@@ -50,6 +50,8 @@ exactly the files it created, and the router returns the result.
   - `/video/resize` – `input_video` from `/videos`, output `.mp4` (section 5)
   - `/video/chroma` – `subsampling` in `4:4:4 | 4:2:2 | 4:2:0`, output `.mp4`, then a
     fixed ffprobe of the output; returns pix_fmt/size/frames/duration (section 5)
+  - `/video/probe` – `input_video` from `/videos`; fixed `ffprobe -show_format -show_streams`
+    JSON, returned as `{"probe": {"format", "streams"}}` without `format.filename` (section 5)
 - Every file name goes through `safe_path()`: plain names only, resolved inside
   `DATA_DIR`, symlink escapes rejected. The output extension is fixed by the operation.
 - Every command gets `-protocol_whitelist file -max_pixels 25000000`; image
@@ -104,6 +106,10 @@ so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
   `/video/resize`; libx264 veryfast CRF 23 for every mode, `-an` (video only).
   `POST /video/chroma` returns the MP4; `POST /video/chroma/compare` runs the
   three modes one after the other and deletes each output once measured.
+- Worker `/video/probe` (S2 Ex 4): no output file, ffprobe timeout 15 s, client HTTP
+  timeout 30 s. `GET /video/info` summarises it with the pure functions in
+  `services/video_info.py` (`summarize_probe`, `streams_of`; missing values → null).
+  Reuse this operation for anything that only needs stream/format metadata.
 
 ## 6. Testing
 

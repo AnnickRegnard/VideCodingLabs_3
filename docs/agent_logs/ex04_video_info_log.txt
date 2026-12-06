@@ -1,0 +1,1034 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~\Documents\VideoCoding\Lab3\VideCodingLabs_3
+
+
+❯ /clear                                                                        
+
+❯ Exercise 4 of the S2 lab: Video info. Statement: "Create an endpoint that     
+  reads a video and returns at least 5 relevant data. Use ffprobe with JSON     
+  output: codec, profile/level, bitrate, fps, pix_fmt, duration…" Deliver:      
+  endpoint + an example JSON response. Follow AI_CONTEXT.md and reuse the       
+  /videos plumbing and safe name resolution.                                    
+                                                                                
+  1. New fixed worker operation "probe": runs ffprobe -v error -print_format    
+  json -show_format -show_streams on a video from /videos (by name only), with  
+  a short timeout, and returns the parsed JSON. Design it so exercise 6 (track  
+  counter) can reuse it.                                                        
+  2. Parsing in services/ (a pure function, easy to unit-test), returning a     
+  clean JSON:                                                                   
+     - container: format name, duration (s), file size (bytes), overall bitrate 
+  (kbit/s), number of streams                                                   
+     - video stream: codec, profile, level (convert H.264 level 31 → "3.1"),    
+  width, height, fps (parse r_frame_rate/avg_frame_rate fractions safely, never 
+  with eval), pix_fmt, bitrate, number of frames if available, colour info if   
+  available                                                                     
+     - audio stream(s): codec, profile, channels, channel layout, sample rate,  
+  bitrate                                                                       
+       Missing fields → null, never crash.                                      
+  3. API: GET /video/info?video=<name> returning that JSON. 404 for an unknown  
+  video, generic error if the worker fails.                                     
+  4. Tests: unit tests for the parser with a canned ffprobe JSON (including     
+  missing fields and odd fractions like 0/0), API tests with the client mocked, 
+  and a worker test on a 1-second lavfi testsrc clip.                           
+  5. Verify for real in compose: call GET /video/info on                        
+  big_buck_bunny_720p_h264.mov and compare 3–4 values against a manual ffprobe  
+  run in the worker container. Save the real response, pretty-printed, as       
+  docs/ex04_video_info_example.json, and the manual ffprobe output used for     
+  checking as docs/ex04_ffprobe_raw.json.                                       
+  6. Log my prompt in PROMPTS.md → Exercise 4 (with the agent-log link), add    
+  the endpoint with a curl.exe example and a short excerpt of the response to   
+  the README, update the status table, run the full test suite once, and        
+  propose the commit "feat(s2-ex4): GET /video/info with ffprobe". Wait for my  
+  OK.                                                                           
+                                                                                
+  Time budget: a few minutes. If any single command would take more than ~2     
+  minutes, stop and tell me.                                                    
+
+● I'll start by reading the relevant existing code.
+
+  Searched for 1 pattern, read 3 files, listed 1 directory, ran 3 shell commands (ctrl+o to expand)
+
+● Status: I've read the worker, client, video router and tests; now checking
+  README/PROMPTS, then writing the probe operation.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Writing the parser module (pure functions) first.
+
+● Write(services\video_info.py)
+  ⎿  Wrote 183 lines to services\video_info.py
+       1 """Turn ffprobe's JSON into a short, clean video description (S2
+          Ex 4).
+       2 
+       3 Pure functions only (no I/O), so they can be unit-tested with ca
+         nned ffprobe
+       4 output. The input is what `ffprobe -print_format json -show_form
+         at
+       5 -show_streams` prints (see the worker's /video/probe operation).
+          Every field
+       6 that is missing or cannot be parsed becomes None: nothing here m
+     … +178 lines (~7 KB) (ctrl+o to expand)
+
+● Update(services\video_info.py)
+  ⎿  Added 2 lines
+      165      if not isinstance(fmt, dict):
+      166          fmt = {}
+      167      streams = streams_of(probe)
+      168 +    # nb_streams from the format section, else the streams act
+          +ually listed                                                  
+      169 +    nb_streams = to_int(fmt.get("nb_streams"))                
+      170 
+      171      container = {
+      172          "format_name": _text(fmt.get("format_name")),
+
+● Update(services\video_info.py)
+  ⎿  Added 1 line, removed 3 lines
+      174          "duration_s": to_float(fmt.get("duration")),
+      175          "size_bytes": to_int(fmt.get("size")),
+      176          "bit_rate_kbps": kbps(fmt.get("bit_rate")),
+      177 -        # nb_streams from the format section, else the streams
+          - actually listed                                              
+      178 -        "nb_streams": to_int(fmt.get("nb_streams")) if to_int(
+          -fmt.get("nb_streams")) is not None                            
+      179 -        else len(streams),                                    
+      177 +        "nb_streams": nb_streams if nb_streams is not None els
+          +e len(streams),                                               
+      178      }
+      179 
+      180      video = next((_video_stream(s) for s in streams
+
+● Now the worker operation.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● No local Python; I'll use the Edit tool instead.
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 4 lines
+      90  # map to pix_fmts only through PIX_FMT_BY_SUBSAMPLING (whitelis
+          t above).
+      91  VIDEO_CHROMA_CRF = 23
+      92 
+      93 +# POST /video/probe (S2 Ex 4): ffprobe only reads headers, so i
+         +t gets a short                                                 
+      94 +# timeout. Its JSON is returned (without the file path) for the
+         + API to parse.                                                 
+      95 +VIDEO_PROBE_TIMEOUT_S = 15                                     
+      96 +                                                               
+      97  # GET /version: the version token from the first line of `ffmpe
+          g -version`
+      98  # ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a shor
+          t token made of
+      99  # these characters is ever sent back, never ffmpeg's raw output
+           (Ex 10, H).
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 2 lines
+      234              self._handle_video_resize(data)
+      235          elif path == "/video/chroma":
+      236              self._handle_video_chroma(data)
+      237 +        elif path == "/video/probe":                          
+      238 +            self._handle_video_probe(data)                    
+      239          else:
+      240              self._send_error(404, f"Unknown endpoint: {path}")
+      241 
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 38 lines
+      534              return
+      535          self._send_json({"success": True, **info})
+      536 
+      537 +    def _handle_video_probe(self, data):                      
+      538 +        """ffprobe a source video and return its format and st
+          +reams (S2 Ex 4).                                              
+      539 +                                                              
+      540 +        Input: {"input_video": name} (a plain name in VIDEOS_D
+          +IR, same rules                                                
+      541 +        as /video/resize). Fixed command: ffprobe -show_format
+          + -show_streams                                                
+      542 +        as JSON, short timeout. The answer is {"success": true
+          +, "probe":                                                    
+      543 +        {"format": {...}, "streams": [...]}}; format.filename 
+          +(the path inside                                              
+      544 +        the container) is removed. Generic on purpose: the API
+          + picks what it                                                
+      545 +        needs (services/video_info.py), so later exercises (e.
+          +g. counting                                                   
+      546 +        tracks) can reuse this operation.                     
+      547 +        """                                                   
+      548 +        input_path = safe_video_path(data.get("input_video")) 
+      549 +        if input_path is None:                                
+      550 +            self._send_error(400, "input_video must be a plain
+          + video file name")                                            
+      551 +            return                                            
+      552 +        if not os.path.isfile(input_path):                    
+      553 +            self._send_error(404, "Input video not found")    
+      554 +            return                                            
+      555 +        cmd = ["ffprobe", "-v", "error", "-protocol_whitelist"
+          +, "file",                                                     
+      556 +               "-print_format", "json", "-show_format", "-show
+          +_streams", input_path]                                        
+      557 +        result = self._run_ffmpeg(cmd, timeout=VIDEO_PROBE_TIM
+          +EOUT_S)                                                       
+      558 +        if not result.get("success"):                         
+      559 +            self._send_result(result)                         
+      560 +            return                                            
+      561 +        try:                                                  
+      562 +            probe = json.loads(result.get("stdout") or "")    
+      563 +            fmt = probe.get("format", {})                     
+      564 +            streams = probe.get("streams", [])                
+      565 +            if not isinstance(fmt, dict) or not isinstance(str
+          +eams, list):                                                  
+      566 +                raise ValueError("unexpected ffprobe JSON layo
+          +ut")                                                          
+      567 +        except (ValueError, AttributeError):                  
+      568 +            logger.warning("ffprobe output not recognised: %r"
+          +,                                                             
+      569 +                           (result.get("stdout") or "")[:200])
+      570 +            self._send_result({"success": False, "error": "ffp
+          +robe output not recognised"})                                 
+      571 +            return                                            
+      572 +        fmt.pop("filename", None)   # never send container pat
+          +hs back (Ex 10, H)                                            
+      573 +        self._send_json({"success": True, "probe": {"format": 
+          +fmt, "streams": streams}})                                    
+      574 +                                                              
+      575      def _probe_video(self, path):
+      576          """pix_fmt, width, height, frames, duration and size o
+           f a video, or None.
+      577 
+
+● Client method:
+
+● Update(services\ffmpeg_client.py)
+  ⎿  Added 28 lines
+      362      # Battle: JPEG vs JPEG2000
+      363      # ========================================================
+           ====
+      364 
+      365 +    # Longer than VIDEO_PROBE_TIMEOUT_S (15 s) in the worker  
+      366 +    PROBE_HTTP_TIMEOUT_S = 30                                 
+      367 +                                                              
+      368 +    def probe_video(self, video: str) -> Dict[str, Any]:      
+      369 +        """ffprobe a source video through the worker's /video/
+          +probe (S2 Ex 4).                                              
+      370 +                                                              
+      371 +        Returns ffprobe's JSON as {"format": {...}, "streams":
+          + [...]} (no file                                              
+      372 +        path in it). Parse it with services.video_info.summari
+          +ze_probe.                                                     
+      373 +        Nothing is written to the shared data dir.            
+      374 +                                                              
+      375 +        Raises:                                               
+      376 +            RuntimeError: worker not configured, unreachable o
+          +r failing.                                                    
+      377 +        """                                                   
+      378 +        if not self.base_url:                                 
+      379 +            raise RuntimeError("FFMPEG_SERVICE_URL is not set"
+          +)                                                             
+      380 +        try:                                                  
+      381 +            response = requests.post(f"{self.base_url}/video/p
+          +robe",                                                        
+      382 +                                     json={"input_video": vide
+          +o},                                                           
+      383 +                                     timeout=self.PROBE_HTTP_T
+          +IMEOUT_S)                                                     
+      384 +            result = response.json()                          
+      385 +        except (requests.RequestException, ValueError) as e:  
+      386 +            raise RuntimeError(f"FFmpeg worker /video/probe un
+          +reachable: {e}") from e                                       
+      387 +        probe = result.get("probe") if isinstance(result, dict
+          +) else None                                                   
+      388 +        if response.status_code != 200 or not result.get("succ
+          +ess") \                                                       
+      389 +                or not isinstance(probe, dict):               
+      390 +            raise RuntimeError(f"FFmpeg /video/probe failed: H
+          +TTP {response.status_code}")                                  
+      391 +        return probe                                          
+      392 +                                                              
+      393      # The worker only offers fixed operations (Ex 10, A): the 
+           client sends
+      394      # file names and numbers, never ffmpeg arguments.
+      395      J2K_LEVEL_MAX = 100_000   # must match J2K_LEVEL_MAX in ff
+           mpeg_worker.py
+
+● Update(services\ffmpeg_client.py)
+  ⎿  Added 3 lines, removed 2 lines
+      385          except (requests.RequestException, ValueError) as e:
+      386              raise RuntimeError(f"FFmpeg worker /video/probe un
+           reachable: {e}") from e
+      387          probe = result.get("probe") if isinstance(result, dict
+           ) else None
+      388 -        if response.status_code != 200 or not result.get("succ
+          -ess") \                                                       
+      389 -                or not isinstance(probe, dict):               
+      388 +        # probe checked first: if it is a dict, result is a di
+          +ct too                                                        
+      389 +        if not isinstance(probe, dict) or response.status_code
+          + != 200 \                                                     
+      390 +                or not result.get("success"):                 
+      391              raise RuntimeError(f"FFmpeg /video/probe failed: H
+           TTP {response.status_code}")
+      392          return probe
+      393 
+
+● Schemas and router:
+
+● Update(app\schemas.py)
+  ⎿  Added 52 lines
+      122      modes: List[ChromaModeResult] = Field(..., description="4:
+           4:4, 4:2:2, 4:2:0 results")
+      123 
+      124 
+      125 +class ProbeContainer(BaseModel):                              
+      126 +    """Container (format) part of GET /video/info (S2 Ex 4).""
+          +"                                                             
+      127 +    format_name: Optional[str] = Field(None, description="ffpr
+          +obe format name, e.g. mov,mp4,m4a,3gp,3g2,mj2")               
+      128 +    format_long_name: Optional[str] = Field(None, description=
+          +"Long format name")                                           
+      129 +    duration_s: Optional[float] = Field(None, description="Dur
+          +ation in seconds")                                            
+      130 +    size_bytes: Optional[int] = Field(None, description="File 
+          +size in bytes")                                               
+      131 +    bit_rate_kbps: Optional[float] = Field(None, description="
+          +Overall bitrate in kbit/s")                                   
+      132 +    nb_streams: Optional[int] = Field(None, description="Numbe
+          +r of streams (tracks)")                                       
+      133 +                                                              
+      134 +                                                              
+      135 +class ProbeVideoStream(BaseModel):                            
+      136 +    """First video stream in GET /video/info (null fields: not
+          + reported by ffprobe)."""                                     
+      137 +    index: Optional[int] = Field(None, description="Stream ind
+          +ex in the file")                                              
+      138 +    codec: Optional[str] = Field(None, description="Codec name
+          +, e.g. h264")                                                 
+      139 +    codec_long_name: Optional[str] = None                     
+      140 +    profile: Optional[str] = Field(None, description="Codec pr
+          +ofile, e.g. High")                                            
+      141 +    level: Optional[str] = Field(None, description="Codec leve
+          +l, e.g. 3.1 (H.264 level_idc 31)")                            
+      142 +    width: Optional[int] = None                               
+      143 +    height: Optional[int] = None                              
+      144 +    display_aspect_ratio: Optional[str] = None                
+      145 +    fps: Optional[float] = Field(None, description="avg_frame_
+          +rate (else r_frame_rate) as a number")                        
+      146 +    pix_fmt: Optional[str] = Field(None, description="Pixel fo
+          +rmat, e.g. yuv420p")                                          
+      147 +    bit_rate_kbps: Optional[float] = Field(None, description="
+          +Video bitrate in kbit/s")                                     
+      148 +    nb_frames: Optional[int] = Field(None, description="Frame 
+          +count from the container, if stored")                         
+      149 +    duration_s: Optional[float] = None                        
+      150 +    color_range: Optional[str] = None                         
+      151 +    color_space: Optional[str] = None                         
+      152 +    color_transfer: Optional[str] = None                      
+      153 +    color_primaries: Optional[str] = None                     
+      154 +                                                              
+      155 +                                                              
+      156 +class ProbeAudioStream(BaseModel):                            
+      157 +    """One audio stream in GET /video/info."""                
+      158 +    index: Optional[int] = Field(None, description="Stream ind
+          +ex in the file")                                              
+      159 +    codec: Optional[str] = Field(None, description="Codec name
+          +, e.g. aac")                                                  
+      160 +    codec_long_name: Optional[str] = None                     
+      161 +    profile: Optional[str] = Field(None, description="Codec pr
+          +ofile, e.g. LC")                                              
+      162 +    channels: Optional[int] = None                            
+      163 +    channel_layout: Optional[str] = Field(None, description="e
+          +.g. stereo, 5.1")                                             
+      164 +    sample_rate_hz: Optional[int] = None                      
+      165 +    bit_rate_kbps: Optional[float] = None                     
+      166 +    duration_s: Optional[float] = None                        
+      167 +                                                              
+      168 +                                                              
+      169 +class VideoInfoResponse(BaseModel):                           
+      170 +    """Response for GET /video/info (S2 Ex 4)."""             
+      171 +    file: str = Field(..., description="Source video name")   
+      172 +    container: ProbeContainer                                 
+      173 +    video: Optional[ProbeVideoStream] = Field(None, descriptio
+          +n="First video stream, null if none")                         
+      174 +    audio: List[ProbeAudioStream] = Field(..., description="Al
+          +l audio streams")                                             
+      175 +                                                              
+      176 +                                                              
+      177  class BattleCompressionResult(BaseModel):
+      178      """Result for a single compression method in battle."""
+      179      size_bytes: int = Field(..., description="Output file size
+            in bytes")
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(app\schemas.py)
+  ⎿  Added 1 line, removed 1 line
+      3  Defines request/response models for validation and documentation
+         .
+      4  """
+      5  from pydantic import BaseModel, Field, field_validator
+      6 -from typing import Annotated, List, Union                       
+      6 +from typing import Annotated, List, Optional, Union             
+      7 
+      8  # Most pixels accepted by /color/rgb-to-yuv in one request (Ex 1
+         0, F).
+      9  # The endpoint converts individual pixels; whole images go to /i
+         mage/*.
+
+● Update(app\routers\video.py)
+  ⎿  Added 1 line
+       4  POST /video/resolution  re-encode a segment of a video at anoth
+          er resolution (Ex 2)
+       5  POST /video/chroma      re-encode a segment with 4:4:4 / 4:2:2
+          / 4:2:0 chroma (Ex 3)
+       6  POST /video/chroma/compare  sizes of the same segment in the th
+          ree modes (Ex 3)
+       7 +GET  /video/info        codec, profile/level, bitrate, fps, pix
+         +_fmt... via ffprobe (Ex 4)                                     
+       8 
+       9  Source videos are referenced by plain file name only and resolv
+          ed inside
+      10  /videos (mounted read-only). FFmpeg runs only in the worker.
+
+● Update(app\routers\video.py)
+  ⎿  Added 3 lines, removed 1 line
+      19 
+      20  from app.errors import public_error
+      21  from app.limits import image_job
+      22 -from app.schemas import ChromaCompareResponse, ChromaModeResult
+         -, VideoListResponse                                            
+      22 +from app.schemas import (ChromaCompareResponse, ChromaModeResul
+         +t, VideoInfoResponse,                                          
+      23 +                         VideoListResponse)                    
+      24  from services.ffmpeg_client import get_ffmpeg_client, list_vide
+          os, resolve_video
+      25 +from services.video_info import summarize_probe                
+      26 
+      27  router = APIRouter(prefix="/video", tags=["video"])
+      28 
+● Bash(cat >> app/routers/video.py <<'EOF'…)
+  ⎿  Updated app\routers\video.py +27
+      245          width=width, height=height, frames=frames,
+      246          encoder=CHROMA_ENCODER, modes=modes,
+      247      )
+      248 +                                                              
+      249 +                                                              
+      250 +# ============================================================
+      251 +# S2 Ex 4: video info (ffprobe)                               
+      252 +# ============================================================
+      253 +                                                              
+      254 +# Plain `def` (the worker call blocks); no @image_job: ffprobe
+          + only reads                                                   
+      255 +# headers and the worker already caps concurrent ffmpeg/ffprob
+          +e processes                                                   
+      256 +@router.get("/info", response_model=VideoInfoResponse)        
+      257 +def video_info(                                               
+      258 +    video: str = Query(..., max_length=255,                   
+      259 +                       description="Source video file name, se
+          +e GET /video/list"),                                          
+      260 +) -> VideoInfoResponse:                                       
+      261 +    """Container and stream information of a source video, rea
+          +d with ffprobe.                                               
+      262 +                                                              
+      263 +    Container: format, duration, size, overall bitrate, number
+          + of streams.                                                  
+      264 +    Video (first stream): codec, profile, level, resolution, f
+          +ps, pix_fmt,                                                  
+      265 +    bitrate, frame count and colour info. Audio (every stream)
+          +: codec,                                                      
+      266 +    profile, channels, layout, sample rate, bitrate. Values ff
+          +probe does not                                                
+      267 +    report are null.                                          
+      268 +    """                                                       
+      269 +    source = _source_video(video)                             
+      270 +    try:                                                      
+      271 +        probe = get_ffmpeg_client().probe_video(source.name)  
+      272 +    except Exception as e:                                    
+      273 +        raise public_error(502, "Video probe failed", e)      
+      274 +    return VideoInfoResponse(file=source.name, **summarize_pro
+          +be(probe))                                                    
+
+● Now tests: parser unit tests (new file).
+
+● Write(tests\test_video_info.py)
+  ⎿  Wrote 141 lines to tests\test_video_info.py
+       1 """Unit tests for services/video_info.py (S2 Ex 4): ffprobe JSON
+          -> summary.
+       2 
+       3 Canned ffprobe output only, no ffmpeg needed.
+       4 """
+       5 import copy
+       6 
+       7 import pytest
+       8 
+       9 from services.video_info import (format_level, kbps, parse_rate,
+     … +133 lines (~7 KB) (ctrl+o to expand)
+
+● API tests and client tests:
+
+● Bash(cat >> tests/test_endpoints.py <<'EOF'…)
+  ⎿  Updated tests\test_endpoints.py +108
+       946              with pytest.raises(RuntimeError):
+       947                  fc.chroma_video("clip.mp4", "4:2:2", 3, 4)
+       948              assert list(tmp_path.iterdir()) == []
+       949 +                                                             
+       950 +                                                             
+       951 +# ===========================================================
+           +=                                                            
+       952 +# S2 Ex 4: GET /video/info                                   
+       953 +# ===========================================================
+           +=                                                            
+       954 +                                                             
+       955 +INFO_PROBE = {                                               
+       956 +    "format": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "dur
+           +ation": "10.000000",                                         
+       957 +               "size": "1250000", "bit_rate": "1000000", "nb_
+           +streams": 2},                                                
+       958 +    "streams": [                                             
+       959 +        {"index": 0, "codec_type": "video", "codec_name": "h2
+           +64", "profile": "High",                                      
+       960 +         "level": 31, "width": 1280, "height": 720, "avg_fram
+           +e_rate": "24/1",                                             
+       961 +         "pix_fmt": "yuv420p", "bit_rate": "870000", "nb_fram
+           +es": "240"},                                                 
+       962 +        {"index": 1, "codec_type": "audio", "codec_name": "aa
+           +c", "profile": "LC",                                         
+       963 +         "channels": 2, "channel_layout": "stereo", "sample_r
+           +ate": "48000",                                               
+       964 +         "bit_rate": "128000"},                              
+       965 +    ],                                                       
+       966 +}                                                            
+       967 +                                                             
+       968 +                                                             
+       969 +@patch(VIDEO_CLIENT_PATCH)                                   
+       970 +def test_video_info_success(mock_get_client, videos):        
+       971 +    """The worker's ffprobe JSON is summarised: container, vi
+           +deo, audio."""                                               
+       972 +    mock_get_client.return_value.probe_video.return_value = I
+           +NFO_PROBE                                                    
+       973 +    response = client.get("/video/info", params={"video": "cl
+           +ip.mp4"})                                                    
+       974 +    assert response.status_code == 200                       
+       975 +    body = response.json()                                   
+       976 +    assert body["file"] == "clip.mp4"                        
+       977 +    assert body["container"]["bit_rate_kbps"] == 1000.0      
+       978 +    assert body["container"]["nb_streams"] == 2              
+       979 +    video = body["video"]                                    
+       980 +    assert (video["codec"], video["profile"], video["level"])
+           + == ("h264", "High", "3.1")                                  
+       981 +    assert (video["fps"], video["pix_fmt"], video["nb_frames"
+           +]) == (24.0, "yuv420p", 240)                                 
+       982 +    assert video["color_space"] is None            # not in t
+           +he probe -> null                                             
+       983 +    assert body["audio"][0]["sample_rate_hz"] == 48000       
+       984 +    mock_get_client.return_value.probe_video.assert_called_on
+           +ce_with("clip.mp4")                                          
+       985 +                                                             
+     … +71 lines (ctrl+o to expand)
+
+● Worker tests (fake + real 1-second clip):
+
+● Bash(sed -i '1s/.*/"""Tests for the worker'"'"'s video operations (S2 Ex 2, 3,
+      4)./' tests/test_video_worker.py && head -2 tests/test_video_worker.py &&
+      cat >> tests…)
+  ⎿  """Tests for the worker's video operations (S2 Ex 2, 3, 4).
+  ⎿  Updated tests\test_video_worker.py +108 -1
+      1 -"""Tests for the worker's /video/resize operation (S2 Ex 2).    
+      1 +"""Tests for the worker's video operations (S2 Ex 2, 3, 4).     
+      2 
+      3  Like tests/test_security.py, the real FFmpegHandler is started i
+         n a thread
+      4  with DATA_DIR (and here VIDEOS_DIR) pointing at pytest tmp dirs.
+     ...
+      318      finally:
+      319          server.shutdown()
+      320          server.server_close()
+      321 +                                                              
+      322 +                                                              
+      323 +# ============================================================
+      324 +# /video/probe (S2 Ex 4)                                      
+      325 +# ============================================================
+      326 +                                                              
+      327 +FAKE_PROBE_STDOUT = json.dumps({                              
+      328 +    "streams": [{"index": 0, "codec_type": "video", "codec_nam
+          +e": "h264"}],                                                 
+      329 +    "format": {"filename": "/videos/clip.mov", "format_name": 
+          +"mov,mp4,m4a,3gp,3g2,mj2",                                    
+      330 +               "nb_streams": 1},                              
+      331 +})                                                            
+      332 +                                                              
+      333 +                                                              
+      334 +def _probe(base, **overrides):                                
+      335 +    payload = {"input_video": "clip.mov", **overrides}        
+      336 +    payload = {k: v for k, v in payload.items() if v is not No
+          +ne}                                                           
+      337 +    return requests.post(f"{base}/video/probe", json=payload, 
+          +timeout=5)                                                    
+      338 +                                                              
+      339 +                                                              
+      340 +def test_video_probe_fixed_command(chroma_worker):            
+      341 +    """Fixed ffprobe command, short timeout; the JSON comes ba
+          +ck without the path."""                                       
+      342 +    base, fake, videos_dir, _ = chroma_worker                 
+      343 +    fake.probe_stdout = FAKE_PROBE_STDOUT                     
+      344 +    r = _probe(base)                                          
+      345 +    assert r.status_code == 200                               
+      346 +    body = r.json()                                           
+      347 +    assert body["success"] is True                            
+      348 +    assert body["probe"]["streams"][0]["codec_name"] == "h264"
+      349 +    assert body["probe"]["format"]["format_name"] == "mov,mp4,
+          +m4a,3gp,3g2,mj2"                                              
+      350 +    assert "filename" not in body["probe"]["format"]          
+      351 +    assert "/videos" not in r.text                            
+      352 +    (cmd,) = fake.commands                                    
+     … +75 lines (ctrl+o to expand)
+
+  Searched for 1 pattern (ctrl+o to expand)
+
+● Importing services.video_info in the ffmpeg container would pull in
+  services/__init__ (numpy/Pillow, absent there), so the real-ffprobe test loads
+  the module by file path instead.
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 9 lines, removed 1 line
+      399                      reason="ffmpeg is only installed in the ff
+           mpeg image")
+      400  def test_video_probe_real_ffprobe(tmp_path, monkeypatch):
+      401      """1-second 320x240 25 fps testsrc + tone -> /video/probe 
+           -> summary."""
+      402 -    from services.video_info import summarize_probe           
+      402 +    # Load services/video_info.py by path: importing the servi
+          +ces package                                                   
+      403 +    # would pull in numpy/Pillow, which the ffmpeg image does 
+          +not have                                                      
+      404 +    import importlib.util                                     
+      405 +    from pathlib import Path                                  
+      406 +    spec = importlib.util.spec_from_file_location(            
+      407 +        "video_info", Path(__file__).resolve().parent.parent /
+          + "services" / "video_info.py")                                
+      408 +    video_info = importlib.util.module_from_spec(spec)        
+      409 +    spec.loader.exec_module(video_info)                       
+      410 +    summarize_probe = video_info.summarize_probe              
+      411      server, base, videos_dir, _ = _start_worker(tmp_path, monk
+           eypatch)
+      412      try:
+      413          subprocess.run(
+
+● Rebuilding both images (both changed) and running the targeted tests.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● 74 passed (the real-ffprobe test skipped in the API image, as expected). Now
+  the real-ffprobe worker tests in a throwaway ffmpeg container, as in exercises
+  2–3:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All 66 worker tests pass with real ffmpeg, including the probe on the lavfi
+  clip. Now the live check in compose:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Live: HTTP 200 in 0.15 s; 404/400 for unknown/path-trick names. Now the manual
+  ffprobe in the worker container and the two docs files:
+
+● Bash(MSYS_NO_PATHCONV=1 docker compose exec -T ffmpeg ffprobe -v error
+      -print_format json -show_format -show_streams
+      /videos/big_buck_bunny_720p_h264.mov > docs/ex04…)
+  ⎿  0 video h264 avc1 Main 31 24/1 24/1 5146764 14315 None None
+     1 data None tmcd None None 2400/100 0/0 None 1 None None
+     2 audio aac mp4a LC None 0/0 0/0 437605 27960 None None
+     … +17 lines (ctrl+o to expand)
+  ⎿  Created docs\ex04_ffprobe_raw.json +191
+        1 +{                                                             
+        2 +    "streams": [                                              
+        3 +        {                                                     
+        4 +            "index": 0,                                       
+        5 +            "codec_name": "h264",                             
+        6 +            "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPE
+          +G-4 part 10",                                                 
+        7 +            "profile": "Main",                                
+        8 +            "codec_type": "video",                            
+        9 +            "codec_tag_string": "avc1",                       
+       10 +            "codec_tag": "0x31637661",                        
+       11 +            "width": 1280,                                    
+       12 +            "height": 720,                                    
+       13 +            "coded_width": 1280,                              
+       14 +            "coded_height": 720,                              
+       15 +            "closed_captions": 0,                             
+       16 +            "film_grain": 0,                                  
+       17 +            "has_b_frames": 1,                                
+       18 +            "pix_fmt": "yuv420p",                             
+       19 +            "level": 31,                                      
+       20 +            "color_range": "tv",                              
+       21 +            "color_space": "bt709",                           
+       22 +            "color_transfer": "bt709",                        
+       23 +            "color_primaries": "bt709",                       
+       24 +            "chroma_location": "topleft",                     
+       25 +            "field_order": "progressive",                     
+       26 +            "refs": 1,                                        
+       27 +            "is_avc": "true",                                 
+       28 +            "nal_length_size": "4",                           
+       29 +            "id": "0x1",                                      
+       30 +            "r_frame_rate": "24/1",                           
+       31 +            "avg_frame_rate": "24/1",                         
+       32 +            "time_base": "1/2400",                            
+       33 +            "start_pts": 0,                                   
+       34 +            "start_time": "0.000000",                         
+       35 +            "duration_ts": 1431500,                           
+       36 +            "duration": "596.458333",                         
+       37 +            "bit_rate": "5146764",                            
+       38 +            "bits_per_raw_sample": "8",                       
+       39 +            "nb_frames": "14315",                             
+       40 +            "extradata_size": 35,                             
+     … +151 lines (ctrl+o to expand)
+  ⎿  Created docs\ex04_video_info_example.json +43
+       1 +{                                                              
+       2 +  "file": "big_buck_bunny_720p_h264.mov",                      
+       3 +  "container": {                                               
+       4 +    "format_name": "mov,mp4,m4a,3gp,3g2,mj2",                  
+       5 +    "format_long_name": "QuickTime / MOV",                     
+       6 +    "duration_s": 596.461667,                                  
+       7 +    "size_bytes": 416751190,                                   
+       8 +    "bit_rate_kbps": 5589.6,                                   
+       9 +    "nb_streams": 3                                            
+      10 +  },                                                           
+      11 +  "video": {                                                   
+      12 +    "index": 0,                                                
+      13 +    "codec": "h264",                                           
+      14 +    "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 
+         +10",                                                           
+      15 +    "profile": "Main",                                         
+      16 +    "level": "3.1",                                            
+      17 +    "width": 1280,                                             
+      18 +    "height": 720,                                             
+      19 +    "display_aspect_ratio": null,                              
+      20 +    "fps": 24.0,                                               
+      21 +    "pix_fmt": "yuv420p",                                      
+      22 +    "bit_rate_kbps": 5146.8,                                   
+      23 +    "nb_frames": 14315,                                        
+      24 +    "duration_s": 596.458333,                                  
+      25 +    "color_range": "tv",                                       
+      26 +    "color_space": "bt709",                                    
+      27 +    "color_transfer": "bt709",                                 
+      28 +    "color_primaries": "bt709"                                 
+      29 +  },                                                           
+      30 +  "audio": [                                                   
+      31 +    {                                                          
+      32 +      "index": 2,                                              
+      33 +      "codec": "aac",                                          
+      34 +      "codec_long_name": "AAC (Advanced Audio Coding)",        
+      35 +      "profile": "LC",                                         
+      36 +      "channels": 6,                                           
+      37 +      "channel_layout": "5.1",                                 
+      38 +      "sample_rate_hz": 48000,                                 
+      39 +      "bit_rate_kbps": 437.6,                                  
+      40 +      "duration_s": 596.461667                                 
+     … +3 lines (ctrl+o to expand)
+
+● Values match. Checking the audio fields and that /data stays empty:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Everything matches. Now the docs: PROMPTS.md, README, and AI_CONTEXT.md (it
+  lists the worker operations, so it needs /video/probe).
+
+● Update(PROMPTS.md)
+  ⎿  Added 25 lines
+      141 
+      142  **Prompt(s):**
+      143 
+      144 +````text                                                      
+      145 +Exercise 4 of the S2 lab: Video info. Statement: "Create an en
+          +dpoint that reads a video and returns at least 5 relevant data
+          +. Use ffprobe with JSON output: codec, profile/level, bitrate,
+          + fps, pix_fmt, duration…" Deliver: endpoint + an example JSON 
+          +response. Follow AI_CONTEXT.md and reuse the /videos plumbing 
+          +and safe name resolution.                                     
+      146 +                                                              
+      147 +1. New fixed worker operation "probe": runs `ffprobe -v error 
+          +-print_format json -show_format -show_streams` on a video from
+          + /videos (by name only), with a short timeout, and returns the
+          + parsed JSON. Design it so exercise 6 (track counter) can reus
+          +e it.                                                         
+      148 +2. Parsing in services/ (a pure function, easy to unit-test), 
+          +returning a clean JSON:                                       
+      149 +   - container: format name, duration (s), file size (bytes), 
+          +overall bitrate (kbit/s), number of streams                   
+      150 +   - video stream: codec, profile, level (convert H.264 level 
+          +31 → "3.1"), width, height, fps (parse r_frame_rate/avg_frame_
+          +rate fractions safely, never with eval), pix_fmt, bitrate, num
+          +ber of frames if available, colour info if available          
+      151 +   - audio stream(s): codec, profile, channels, channel layout
+          +, sample rate, bitrate                                        
+      152 +   Missing fields → null, never crash.                        
+      153 +3. API: GET /video/info?video=<name> returning that JSON. 404 
+          +for an unknown video, generic error if the worker fails.      
+      154 +4. Tests: unit tests for the parser with a canned ffprobe JSON
+          + (including missing fields and odd fractions like 0/0), API te
+          +sts with the client mocked, and a worker test on a 1-second la
+          +vfi testsrc clip.                                             
+      155 +5. Verify for real in compose: call GET /video/info on big_buc
+          +k_bunny_720p_h264.mov and compare 3–4 values against a manual 
+          +`ffprobe` run in the worker container. Save the real response,
+          + pretty-printed, as docs/ex04_video_info_example.json, and the
+          + manual ffprobe output used for checking as docs/ex04_ffprobe_
+          +raw.json.                                                     
+      156 +6. Log my prompt in PROMPTS.md → Exercise 4 (with the agent-lo
+          +g link), add the endpoint with a curl.exe example and a short 
+          +excerpt of the response to the README, update the status table
+          +, run the full test suite once, and propose the commit "feat(s
+          +2-ex4): GET /video/info with ffprobe". Wait for my OK.        
+      157 +                                                              
+      158 +Time budget: a few minutes. If any single command would take m
+          +ore than ~2 minutes, stop and tell me.                        
+      159 +````                                                          
+      160 +                                                              
+      161  **Agent log:**
+      162 
+      163 +- [Full Claude Code conversation for exercise 4](docs/agent_lo
+          +gs/ex04_video_info_log.txt)                                   
+      164 +                                                              
+      165  **Verification:**
+      166 
+      167 +- Targeted tests in the API container: `pytest tests/test_vide
+          +o_info.py tests/test_video_worker.py tests/test_endpoints.py -
+          +k "info or probe"` → 74 passed, 1 skipped (real-ffprobe test; 
+          +the API image has no ffmpeg).                                 
+      168 +- Worker tests with **real ffmpeg** in a throwaway ffmpeg cont
+          +ainer (same command as Exercise 2) → 66 passed; `/video/probe`
+          + on a 1-second 320x240 25 fps `testsrc` + sine clip is summari
+          +sed as h264 320x240, 25 fps, 25 frames, yuv420p, aac 44.1 kHz 
+          +mono, 2 streams, no path in the answer.                       
+      169 +- Live in compose: `GET /video/info?video=big_buck_bunny_720p_
+          +h264.mov` → HTTP 200 in **0.15 s** (ffprobe 56 ms in the worke
+          +r log). Saved as [docs/ex04_video_info_example.json](docs/ex04
+          +_video_info_example.json).                                    
+      170 +- Compared with a manual `ffprobe -v error -print_format json 
+          +-show_format -show_streams` in the worker container ([docs/ex0
+          +4_ffprobe_raw.json](docs/ex04_ffprobe_raw.json)): codec h264 /
+          + profile Main / level 31 → "3.1" ✔, avg_frame_rate 24/1 → 24.0
+          + ✔, video bit_rate 5146764 → 5146.8 kbit/s ✔, nb_frames 14315 
+          +✔, format bit_rate 5589645 → 5589.6 kbit/s ✔, 3 streams (video
+          +, tmcd data, audio) ✔, audio aac LC 6 ch "5.1" 48000 Hz ✔.    
+      171 +- Error cases live: `video=nope.mov` → 404 `Video not found`; 
+          +`video=../etc/passwd.mp4` → 400 `Invalid video name`. `/data` 
+          +empty (probe writes no file).                                 
+      172 +                                                              
+      173  **Manual fixes:**
+      174 
+      175  ## Exercise 5
+
+● Update(README.md)
+  ⎿  Added 27 lines
+       81  curl.exe -X POST "http://127.0.0.1:8000/video/chroma/compare?v
+           ideo=big_buck_bunny_720p_h264.mov&duration=10"
+       82  ```
+       83 
+       84 +### `GET /video/info` (Exercise 4)                            
+       85 +                                                              
+       86 +Reads a video with `ffprobe` (JSON output) and returns a clean
+          + summary. Query param: `video` (plain file name from `/video/l
+          +ist`; 400 for paths, 404 if missing). Values ffprobe does not 
+          +report are `null`.                                            
+       87 +                                                              
+       88 +- **container**: format name, duration (s), file size (bytes),
+          + overall bitrate (kbit/s), number of streams                  
+       89 +- **video** (first video stream): codec, profile, level (H.264
+          + `31` → `"3.1"`), width, height, fps, pix_fmt, bitrate, number
+          + of frames, colour range/space/transfer/primaries             
+       90 +- **audio** (every audio stream): codec, profile, channels, ch
+          +annel layout, sample rate, bitrate                            
+       91 +                                                              
+       92 +```powershell                                                 
+       93 +curl.exe "http://127.0.0.1:8000/video/info?video=big_buck_bunn
+          +y_720p_h264.mov"                                              
+       94 +```                                                           
+       95 +                                                              
+       96 +Excerpt of the response on Big Buck Bunny (full: [docs/ex04_vi
+          +deo_info_example.json](docs/ex04_video_info_example.json)):   
+       97 +                                                              
+       98 +```json                                                       
+       99 +{                                                             
+      100 +  "file": "big_buck_bunny_720p_h264.mov",                     
+      101 +  "container": {"format_name": "mov,mp4,m4a,3gp,3g2,mj2", "dur
+          +ation_s": 596.461667,                                         
+      102 +                "size_bytes": 416751190, "bit_rate_kbps": 5589
+          +.6, "nb_streams": 3},                                         
+      103 +  "video": {"codec": "h264", "profile": "Main", "level": "3.1"
+          +, "width": 1280, "height": 720,                               
+      104 +            "fps": 24.0, "pix_fmt": "yuv420p", "bit_rate_kbps"
+          +: 5146.8, "nb_frames": 14315,                                 
+      105 +            "color_space": "bt709", "...": "..."},            
+      106 +  "audio": [{"codec": "aac", "profile": "LC", "channels": 6, "
+          +channel_layout": "5.1",                                       
+      107 +             "sample_rate_hz": 48000, "bit_rate_kbps": 437.6, 
+          +"...": "..."}]                                                
+      108 +}                                                             
+      109 +```                                                           
+      110 +                                                              
+      111  ## Exercise status
+      112 
+      113  | Exercise | Topic | Endpoint(s) | Status |
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      115  | 1 | AI context file: [AI_CONTEXT.md](AI_CONTEXT.md), [with/w
+           ithout context comparison](docs/ex01_context_comparison.md) |
+           `GET /version` (test task) | ✅ Done |
+      116  | 2 | Resolution change of Big Buck Bunny (H.264/AAC MP4) | `P
+           OST /video/resolution`, `GET /video/list` | ✅ Done |
+      117  | 3 | Chroma subsampling 4:4:4 / 4:2:2 / 4:2:0, [size comparis
+           on](docs/ex03_chroma_comparison.md) | `POST /video/chroma`, `P
+           OST /video/chroma/compare` | ✅ Done |
+      118 -| 4 | | | ⬜ To do |                                          
+      118 +| 4 | Video info with ffprobe (codec, profile/level, bitrate, 
+          +fps, pix_fmt…), [example response](docs/ex04_video_info_exampl
+          +e.json) | `GET /video/info` | ✅ Done |                       
+      119  | 5 | | | ⬜ To do |
+      120  | 6 | | | ⬜ To do |
+      121  | 7 | | | ⬜ To do |
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 2 lines
+      50    - `/video/resize` – `input_video` from `/videos`, output `.mp
+          4` (section 5)
+      51    - `/video/chroma` – `subsampling` in `4:4:4 | 4:2:2 | 4:2:0`,
+           output `.mp4`, then a
+      52      fixed ffprobe of the output; returns pix_fmt/size/frames/du
+          ration (section 5)
+      53 +  - `/video/probe` – `input_video` from `/videos`; fixed `ffpro
+         +be -show_format -show_streams`                                 
+      54 +    JSON, returned as `{"probe": {"format", "streams"}}` withou
+         +t `format.filename` (section 5)                                
+      55  - Every file name goes through `safe_path()`: plain names only,
+           resolved inside
+      56    `DATA_DIR`, symlink escapes rejected. The output extension is
+           fixed by the operation.
+      57  - Every command gets `-protocol_whitelist file -max_pixels 2500
+          0000`; image
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 4 lines
+      106    `/video/resize`; libx264 veryfast CRF 23 for every mode, `-a
+           n` (video only).
+      107    `POST /video/chroma` returns the MP4; `POST /video/chroma/co
+           mpare` runs the
+      108    three modes one after the other and deletes each output once
+            measured.
+      109 +- Worker `/video/probe` (S2 Ex 4): no output file, ffprobe tim
+          +eout 15 s, client HTTP                                        
+      110 +  timeout 30 s. `GET /video/info` summarises it with the pure 
+          +functions in                                                  
+      111 +  `services/video_info.py` (`summarize_probe`, `streams_of`; m
+          +issing values → null).                                        
+      112 +  Reuse this operation for anything that only needs stream/for
+          +mat metadata.                                                 
+      113 
+      114  ## 6. Testing
+      115 
+
+● Bash(sed -i 's#`POST /video/chroma/compare`\.#`POST /video/chroma/compare`,
+      `GET /video/info`.#' AI_CONTEXT.md && grep -n "video/info" AI_CONTEXT.md |
+      head -3)
+  ⎿  15:  `POST /video/chroma/compare`, `GET /video/info`.
+     110:  timeout 30 s. `GET /video/info` summarises it with the pure func
+     tions in
+  ⎿  Updated AI_CONTEXT.md +1 -1
+      12  - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-
+          to-yuv`,
+      13    `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encod
+          e`, `POST /battle`,
+      14    `GET /version`, `GET /video/list`, `POST /video/resolution`,
+          `POST /video/chroma`,
+      15 -  `POST /video/chroma/compare`.                                
+      15 +  `POST /video/chroma/compare`, `GET /video/info`.             
+      16  - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`,
+          `errors.py`),
+      17    `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py
+          `, `tests/`.
+      18 
+
+● Full test suite once (api image rebuilt with the final tests is already in
+  place; tests are unchanged since the build except none — rebuilding to be safe
+  is ~2 s):
+  Ran 1 shell command (ctrl+o to expand)
+
+● Exercise 4 is done: GET /video/info works live on Big Buck Bunny, and the full
+  suite passes (390 passed, 3 skipped, 90.6 % coverage). Nothing is committed
+  yet.
+
+  What I built
+  - Worker /video/probe (ffmpeg_worker.py): takes a video name only, checked
+    with safe_video_path. It runs a fixed ffprobe -v error -protocol_whitelist 
+    file -print_format json -show_format -show_streams with a 15 s timeout. It
+    returns {"success": true, "probe": {"format", "streams"}} and removes the
+    file path (format.filename) first. It writes no output file, so exercise 6
+    can reuse it as is.
+  - Parser in the new file services/video_info.py: pure functions, with
+    summarize_probe() doing the work. streams_of() is there for the exercise 6
+    track count. Frame rates are parsed by splitting on /, never with eval; 0/0,
+    1/0 and non-numbers give null. Levels are converted (H.264 31 → "3.1", 9 →
+    "1b"; HEVC 93 → "3.1"). Unknown values, "N/A" and the -99 level become null,
+    and garbage input returns an empty summary instead of crashing. Cover art
+    is not taken as the video stream.
+  - API: GET /video/info?video=… gives 404 for an unknown video, 400 for path
+    tricks, and a generic 502 "Video probe failed" if the worker fails. The
+    response format is defined in app/schemas.py, and the client method is
+    FFmpegClient.probe_video().
+
+  Tests
+  - New tests/test_video_info.py for the parser, using a canned ffprobe JSON.
+  - API and client tests with the client mocked.
+  - Worker tests with a fake ffmpeg (exact command, bad names, bad output, no
+    path in the answer).
+  - A real-ffprobe test on a 1-second lavfi testsrc clip: 66/66 worker tests
+    passed in a throwaway ffmpeg container.
+
+  Live check against a manual ffprobe: these values match.
+
+  ┌────────────────────────┬──────────────────────────┬────────────────────┐
+  │         Field          │      Manual ffprobe      │    /video/info     │
+  ├────────────────────────┼──────────────────────────┼────────────────────┤
+  │ Codec / profile /      │ h264 / Main / 31         │ h264 / Main /      │
+  │ level                  │                          │ "3.1"              │
+  ├────────────────────────┼──────────────────────────┼────────────────────┤
+  │ fps                    │ 24/1                     │ 24.0               │
+  ├────────────────────────┼──────────────────────────┼────────────────────┤
+  │ Video bitrate          │ 5146764                  │ 5146.8 kbit/s      │
+  ├────────────────────────┼──────────────────────────┼────────────────────┤
+  │ Frames                 │ 14315                    │ 14315              │
+  ├────────────────────────┼──────────────────────────┼────────────────────┤
+  │ Overall bitrate        │ 5589645                  │ 5589.6 kbit/s      │
+  ├────────────────────────┼──────────────────────────┼────────────────────┤
+  │ Streams                │ 3                        │ 3                  │
+  ├────────────────────────┼──────────────────────────┼────────────────────┤
+  │ Audio                  │ aac LC, 6 ch, 5.1, 48    │ same               │
+  │                        │ kHz                      │                    │
+  └────────────────────────┴──────────────────────────┴────────────────────┘
+
+  The call took 0.15 s. The second of the 3 streams is a timecode data track
+  from the .mov.
+
+  Files and docs
+  - Saved docs/ex04_video_info_example.json (pretty-printed) and
+    docs/ex04_ffprobe_raw.json.
+  - PROMPTS.md has your prompt, the agent-log link and the verification notes.
+  - README has the endpoint, a curl.exe example, a response excerpt and the
+    updated status table.
+  - I also updated AI_CONTEXT.md with /video/probe and /video/info, because it
+    lists the worker operations.
+
+  Please save this conversation with /export as
+  docs/agent_logs/ex04_video_info_log.txt.
+
+  Proposed commit:
+
+  feat(s2-ex4): GET /video/info with ffprobe
+
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+  Shall I commit? If the log file exists by then, I'll include it.
+
+✻ Cooked for 6m 28s · done 1:46 AM

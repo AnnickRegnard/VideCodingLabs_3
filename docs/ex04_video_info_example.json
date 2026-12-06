@@ -1,0 +1,43 @@
+{
+  "file": "big_buck_bunny_720p_h264.mov",
+  "container": {
+    "format_name": "mov,mp4,m4a,3gp,3g2,mj2",
+    "format_long_name": "QuickTime / MOV",
+    "duration_s": 596.461667,
+    "size_bytes": 416751190,
+    "bit_rate_kbps": 5589.6,
+    "nb_streams": 3
+  },
+  "video": {
+    "index": 0,
+    "codec": "h264",
+    "codec_long_name": "H.264 / AVC / MPEG-4 AVC / MPEG-4 part 10",
+    "profile": "Main",
+    "level": "3.1",
+    "width": 1280,
+    "height": 720,
+    "display_aspect_ratio": null,
+    "fps": 24.0,
+    "pix_fmt": "yuv420p",
+    "bit_rate_kbps": 5146.8,
+    "nb_frames": 14315,
+    "duration_s": 596.458333,
+    "color_range": "tv",
+    "color_space": "bt709",
+    "color_transfer": "bt709",
+    "color_primaries": "bt709"
+  },
+  "audio": [
+    {
+      "index": 2,
+      "codec": "aac",
+      "codec_long_name": "AAC (Advanced Audio Coding)",
+      "profile": "LC",
+      "channels": 6,
+      "channel_layout": "5.1",
+      "sample_rate_hz": 48000,
+      "bit_rate_kbps": 437.6,
+      "duration_s": 596.461667
+    }
+  ]
+}
