@@ -785,3 +785,164 @@ def test_ffmpeg_client_resize_video_unreachable(tmp_path):
                side_effect=real_requests.ConnectionError("down")):
         with pytest.raises(RuntimeError):
             fc.resize_video("clip.mp4", 640, 360)
+
+
+# ============================================================
+# S2 Ex 3: POST /video/chroma, POST /video/chroma/compare
+# ============================================================
+
+PIX_FMTS = {"4:4:4": "yuv444p", "4:2:2": "yuv422p", "4:2:0": "yuv420p"}
+FAKE_SIZES = {"4:4:4": 4000, "4:2:2": 3000, "4:2:0": 2000}
+
+
+def _fake_chroma(data_dir):
+    """side_effect for chroma_video: writes an output file, returns a fake probe."""
+    def chroma_video(video, subsampling, start, duration):
+        out = data_dir / f"video_chroma_{subsampling.replace(':', '')}.mp4"
+        out.write_bytes(b"fake " + subsampling.encode())
+        return out, {"pix_fmt": PIX_FMTS[subsampling], "width": 64, "height": 32,
+                     "frames": 25, "duration": 1.0,
+                     "size_bytes": FAKE_SIZES[subsampling]}
+    return chroma_video
+
+
+@pytest.mark.parametrize("mode", ["4:4:4", "4:2:2", "4:2:0"])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_chroma_each_mode(mock_get_client, mode, videos):
+    """Each mode: the MP4 is downloaded and the temp file deleted afterwards."""
+    _, data_dir = videos
+    mock_get_client.return_value.chroma_video.side_effect = _fake_chroma(data_dir)
+    response = client.post("/video/chroma", params={
+        "video": "clip.mp4", "subsampling": mode, "start": 2, "duration": 3})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    tag = mode.replace(":", "")
+    assert f'filename="clip_{tag}.mp4"' in response.headers["content-disposition"]
+    assert response.content == b"fake " + mode.encode()
+    mock_get_client.return_value.chroma_video.assert_called_once_with("clip.mp4", mode, 2, 3)
+    assert list(data_dir.iterdir()) == []   # background task removed the temp file
+
+
+def test_video_chroma_defaults(videos):
+    """start and duration default to 0 and 10 s."""
+    with patch(VIDEO_CLIENT_PATCH) as mock_get_client:
+        mock_get_client.return_value.chroma_video.side_effect = _fake_chroma(videos[1])
+        assert client.post("/video/chroma", params={
+            "video": "clip.mp4", "subsampling": "4:2:0"}).status_code == 200
+        mock_get_client.return_value.chroma_video.assert_called_once_with(
+            "clip.mp4", "4:2:0", 0, 10)
+
+
+BAD_TIMES = [{"duration": 31}, {"duration": 0}, {"start": -1}, {"start": "x"}]
+
+
+@pytest.mark.parametrize("path,params", [
+    ("/video/chroma", {}),                                   # subsampling missing
+    ("/video/chroma", {"subsampling": "4:1:1"}),
+    ("/video/chroma", {"subsampling": "yuv420p"}),
+    ("/video/chroma", {"subsampling": "444"}),
+    ("/video/chroma", {"subsampling": "4:2:0,format=gray"}),  # injection attempt
+    *[("/video/chroma", {"subsampling": "4:2:0", **t}) for t in BAD_TIMES],
+    *[("/video/chroma/compare", t) for t in BAD_TIMES],
+])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_chroma_invalid_params(mock_get_client, path, params, videos):
+    """Invalid mode or times: 422 and the worker is never called."""
+    response = client.post(path, params={"video": "clip.mp4", **params})
+    assert response.status_code == 422
+    mock_get_client.return_value.chroma_video.assert_not_called()
+
+
+@pytest.mark.parametrize("path,extra", [("/video/chroma", {"subsampling": "4:2:0"}),
+                                        ("/video/chroma/compare", {})])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_chroma_unknown_and_invalid_video(mock_get_client, path, extra, videos):
+    """Unknown video: 404; path tricks: 400; the worker is never called."""
+    response = client.post(path, params={"video": "missing.mp4", **extra})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Video not found"}
+    response = client.post(path, params={"video": "../secret.mp4", **extra})
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid video name"}
+    mock_get_client.return_value.chroma_video.assert_not_called()
+
+
+@pytest.mark.parametrize("path,extra", [("/video/chroma", {"subsampling": "4:4:4"}),
+                                        ("/video/chroma/compare", {})])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_chroma_worker_failure_is_generic(mock_get_client, path, extra, videos):
+    """Worker failure: 502 with a fixed message, no internal details."""
+    mock_get_client.return_value.chroma_video.side_effect = RuntimeError(
+        "FFmpeg /video/chroma failed: HTTP 500 /data/video_chroma_x.mp4")
+    response = client.post(path, params={"video": "clip.mp4", **extra})
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Video processing failed"}
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_chroma_compare(mock_get_client, videos):
+    """Three encodes of the same segment; sizes, bitrates, raw sizes and ratios."""
+    _, data_dir = videos
+    mock_get_client.return_value.chroma_video.side_effect = _fake_chroma(data_dir)
+    response = client.post("/video/chroma/compare",
+                           params={"video": "clip.mp4", "start": 1, "duration": 1})
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["width"], body["height"], body["frames"]) == (64, 32, 25)
+    assert [m["subsampling"] for m in body["modes"]] == ["4:4:4", "4:2:2", "4:2:0"]
+    assert [m["pix_fmt"] for m in body["modes"]] == ["yuv444p", "yuv422p", "yuv420p"]
+    assert [m["encoded_size_bytes"] for m in body["modes"]] == [4000, 3000, 2000]
+    assert [m["bitrate_kbps"] for m in body["modes"]] == [32.0, 24.0, 16.0]
+    # 64 x 32 x 25 frames x 3 / 2 / 1.5 bytes per pixel
+    assert [m["raw_size_bytes"] for m in body["modes"]] == [153600, 102400, 76800]
+    assert [m["raw_ratio_vs_444"] for m in body["modes"]] == [1.0, 0.667, 0.5]
+    assert [m["encoded_ratio_vs_444"] for m in body["modes"]] == [1.0, 0.75, 0.5]
+    calls = mock_get_client.return_value.chroma_video.call_args_list
+    assert [c.args for c in calls] == [("clip.mp4", m, 1, 1)
+                                       for m in ("4:4:4", "4:2:2", "4:2:0")]
+    assert list(data_dir.iterdir()) == []   # every temp output deleted
+
+
+def test_ffmpeg_client_chroma_video_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).chroma_video("clip.mp4", "4:2:0")
+
+
+PROBE = {"pix_fmt": "yuv422p", "width": 64, "height": 32, "frames": 25,
+         "duration": 1.0, "size_bytes": 1234}
+
+
+@pytest.mark.parametrize("status,body,write_output,ok", [
+    (200, {"success": True, **PROBE}, True, True),
+    (200, {"success": True}, True, False),         # no probe data
+    (200, {"success": False}, False, False),
+    (400, {"success": False}, False, False),
+    (200, {"success": True, **PROBE}, False, False),  # success but no output file
+])
+def test_ffmpeg_client_chroma_video_calls_worker(tmp_path, status, body, write_output, ok):
+    """The client sends only names and numbers; on failure no file is left."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/chroma"
+        assert json["input_video"] == "clip.mp4" and json["subsampling"] == "4:2:2"
+        assert (json["start"], json["duration"]) == (3, 4)
+        assert json["output_file"].endswith(".mp4") and "/" not in json["output_file"]
+        if write_output:
+            (tmp_path / json["output_file"]).write_bytes(b"mp4")
+        response = MagicMock(status_code=status)
+        response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if ok:
+            path, info = fc.chroma_video("clip.mp4", "4:2:2", 3, 4)
+            assert path.is_file() and info == PROBE
+        else:
+            with pytest.raises(RuntimeError):
+                fc.chroma_video("clip.mp4", "4:2:2", 3, 4)
+            assert list(tmp_path.iterdir()) == []

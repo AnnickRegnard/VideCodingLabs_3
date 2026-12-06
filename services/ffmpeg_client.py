@@ -156,6 +156,52 @@ class FFmpegClient:
             self._cleanup(output_filename)
             raise
 
+    def chroma_video(self, video: str, subsampling: str,
+                     start: int = 0, duration: int = 10) -> Tuple[Path, Dict[str, Any]]:
+        """Re-encode a segment of a source video with a chroma subsampling (S2 Ex 3).
+
+        Calls the worker's fixed /video/chroma operation (subsampling is
+        "4:4:4", "4:2:2" or "4:2:0", checked again by the worker). Returns
+        the output MP4 path in the shared data dir (the caller must delete
+        it) and the worker's probe of it: pix_fmt, width, height, frames,
+        duration, size_bytes. On failure no file is left.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        output_filename = f"video_chroma_{uuid.uuid4().hex}.mp4"
+        output_path = self.shared_data_dir / output_filename
+        try:
+            response = requests.post(
+                f"{self.base_url}/video/chroma",
+                json={"input_video": video, "output_file": output_filename,
+                      "subsampling": subsampling,
+                      "start": start, "duration": duration},
+                timeout=self.VIDEO_HTTP_TIMEOUT_S,
+            )
+            try:
+                result = response.json()
+            except ValueError:
+                result = {}
+            if response.status_code != 200 or not result.get("success"):
+                raise RuntimeError(f"FFmpeg /video/chroma failed: HTTP "
+                                   f"{response.status_code} {result.get('error')}")
+            if not output_path.is_file() or output_path.stat().st_size == 0:
+                raise RuntimeError("FFmpeg /video/chroma produced no output")
+            keys = ("pix_fmt", "width", "height", "frames", "duration", "size_bytes")
+            info = {key: result.get(key) for key in keys}
+            if None in info.values():
+                raise RuntimeError("FFmpeg /video/chroma returned no probe data")
+            return output_path, info
+        except requests.RequestException as e:
+            self._cleanup(output_filename)
+            raise RuntimeError(f"FFmpeg worker /video/chroma unreachable: {e}") from e
+        except Exception:
+            self._cleanup(output_filename)
+            raise
+
     def _save_temp_image(self, img_array: np.ndarray, prefix: str = "input") -> str:
         """Save image array to shared data directory, return filename."""
         filename = f"{prefix}_{uuid.uuid4().hex}.png"

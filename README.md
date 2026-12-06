@@ -57,13 +57,37 @@ curl.exe -X POST -o videos/bbb_640x360.mp4 "http://127.0.0.1:8000/video/resoluti
 curl.exe -X POST -o videos/bbb_480p.mp4 "http://127.0.0.1:8000/video/resolution?video=big_buck_bunny_720p_h264.mov&preset=480p&start=60&duration=5"
 ```
 
+### `POST /video/chroma` (Exercise 3)
+
+Re-encodes a segment of a video with another chroma subsampling and returns it as an MP4 download (H.264 x264 `veryfast` CRF 23 for every mode, **no audio**). x264 picks the profile from the pixel format: High 4:4:4 Predictive, High 4:2:2 or High.
+
+| Query param | Default | Rules |
+|-------------|---------|-------|
+| `video` | (required) | plain file name from `/video/list` (400 for paths, 404 if missing) |
+| `subsampling` | (required) | `4:4:4` (yuv444p), `4:2:2` (yuv422p), `4:2:0` (yuv420p); anything else → 422 |
+| `start` | `0` | seconds into the video |
+| `duration` | `10` | seconds, 1–30 |
+
+```powershell
+# 10 s of Big Buck Bunny in 4:2:2, saved to videos/ (gitignored)
+curl.exe -X POST -o videos/bbb_chroma_422.mp4 "http://127.0.0.1:8000/video/chroma?video=big_buck_bunny_720p_h264.mov&subsampling=4:2:2&duration=10"
+```
+
+### `POST /video/chroma/compare` (Exercise 3)
+
+Encodes the same segment in 4:4:4, 4:2:2 and 4:2:0 (same settings as above) and returns JSON: for each mode the `pix_fmt`, encoded size, bitrate, theoretical raw size (width × height × 3 / 2 / 1.5 bytes × frames) and both sizes as a ratio of 4:4:4. Query params: `video`, `start`, `duration` (as above). Results on Big Buck Bunny: [docs/ex03_chroma_comparison.md](docs/ex03_chroma_comparison.md).
+
+```powershell
+curl.exe -X POST "http://127.0.0.1:8000/video/chroma/compare?video=big_buck_bunny_720p_h264.mov&duration=10"
+```
+
 ## Exercise status
 
 | Exercise | Topic | Endpoint(s) | Status |
 |----------|-------|-------------|--------|
 | 1 | AI context file: [AI_CONTEXT.md](AI_CONTEXT.md), [with/without context comparison](docs/ex01_context_comparison.md) | `GET /version` (test task) | ✅ Done |
 | 2 | Resolution change of Big Buck Bunny (H.264/AAC MP4) | `POST /video/resolution`, `GET /video/list` | ✅ Done |
-| 3 | | | ⬜ To do |
+| 3 | Chroma subsampling 4:4:4 / 4:2:2 / 4:2:0, [size comparison](docs/ex03_chroma_comparison.md) | `POST /video/chroma`, `POST /video/chroma/compare` | ✅ Done |
 | 4 | | | ⬜ To do |
 | 5 | | | ⬜ To do |
 | 6 | | | ⬜ To do |

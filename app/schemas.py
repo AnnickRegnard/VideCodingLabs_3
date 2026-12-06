@@ -99,6 +99,29 @@ class VideoListResponse(BaseModel):
     videos: List[VideoInfo] = Field(..., description="Available source videos")
 
 
+class ChromaModeResult(BaseModel):
+    """One chroma subsampling mode in POST /video/chroma/compare (S2 Ex 3)."""
+    subsampling: str = Field(..., description="4:4:4, 4:2:2 or 4:2:0")
+    pix_fmt: str = Field(..., description="Pixel format of the encoded output (ffprobe)")
+    encoded_size_bytes: int = Field(..., description="Size of the encoded MP4 (video only)")
+    bitrate_kbps: float = Field(..., description="encoded size * 8 / duration, in kbit/s")
+    raw_size_bytes: int = Field(..., description="width * height * bytes per pixel * frames")
+    encoded_ratio_vs_444: float = Field(..., description="encoded size / 4:4:4 encoded size")
+    raw_ratio_vs_444: float = Field(..., description="raw size / 4:4:4 raw size")
+
+
+class ChromaCompareResponse(BaseModel):
+    """Response for POST /video/chroma/compare."""
+    video: str = Field(..., description="Source video name")
+    start: int = Field(..., description="Segment start in seconds")
+    duration: int = Field(..., description="Requested segment length in seconds")
+    width: int = Field(..., description="Frame width in pixels")
+    height: int = Field(..., description="Frame height in pixels")
+    frames: int = Field(..., description="Number of encoded frames")
+    encoder: str = Field(..., description="Encoder settings, identical for every mode")
+    modes: List[ChromaModeResult] = Field(..., description="4:4:4, 4:2:2, 4:2:0 results")
+
+
 class BattleCompressionResult(BaseModel):
     """Result for a single compression method in battle."""
     size_bytes: int = Field(..., description="Output file size in bytes")

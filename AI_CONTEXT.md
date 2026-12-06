@@ -11,7 +11,8 @@ does **today**. Where something is a rule for new work, it says so.
   from a source, cite the URL in a comment next to it.
 - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-to-yuv`,
   `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encode`, `POST /battle`,
-  `GET /version`, `GET /video/list`, `POST /video/resolution`.
+  `GET /version`, `GET /video/list`, `POST /video/resolution`, `POST /video/chroma`,
+  `POST /video/chroma/compare`.
 - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`, `errors.py`),
   `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py`, `tests/`.
 
@@ -47,6 +48,8 @@ exactly the files it created, and the router returns the result.
   - `/encode/jpeg2000` – `compression_level` int 1..100000, output `.jp2`
   - `/metrics` – PSNR + SSIM of `distorted_file` vs `reference_file` (parsed in the worker)
   - `/video/resize` – `input_video` from `/videos`, output `.mp4` (section 5)
+  - `/video/chroma` – `subsampling` in `4:4:4 | 4:2:2 | 4:2:0`, output `.mp4`, then a
+    fixed ffprobe of the output; returns pix_fmt/size/frames/duration (section 5)
 - Every file name goes through `safe_path()`: plain names only, resolved inside
   `DATA_DIR`, symlink escapes rejected. The output extension is fixed by the operation.
 - Every command gets `-protocol_whitelist file -max_pixels 25000000`; image
@@ -97,6 +100,10 @@ so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
   `start` 0..86400 s, `duration` 1..30 s; H.264 veryfast + AAC MP4, `-fs 200MB`,
   ffmpeg timeout 90 s (`_run_ffmpeg(cmd, timeout=...)`), client HTTP timeout 120 s.
   The API returns the MP4 with `FileResponse` and deletes it in a background task.
+- Worker `/video/chroma` (S2 Ex 3): same start/duration/name rules and limits as
+  `/video/resize`; libx264 veryfast CRF 23 for every mode, `-an` (video only).
+  `POST /video/chroma` returns the MP4; `POST /video/chroma/compare` runs the
+  three modes one after the other and deletes each output once measured.
 
 ## 6. Testing
 

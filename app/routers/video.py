@@ -2,6 +2,8 @@
 
 GET  /video/list        names of the source videos in /videos
 POST /video/resolution  re-encode a segment of a video at another resolution (Ex 2)
+POST /video/chroma      re-encode a segment with 4:4:4 / 4:2:2 / 4:2:0 chroma (Ex 3)
+POST /video/chroma/compare  sizes of the same segment in the three modes (Ex 3)
 
 Source videos are referenced by plain file name only and resolved inside
 /videos (mounted read-only). FFmpeg runs only in the worker.
@@ -16,7 +18,7 @@ from starlette.background import BackgroundTask
 
 from app.errors import public_error
 from app.limits import image_job
-from app.schemas import VideoListResponse
+from app.schemas import ChromaCompareResponse, ChromaModeResult, VideoListResponse
 from services.ffmpeg_client import get_ffmpeg_client, list_videos, resolve_video
 
 router = APIRouter(prefix="/video", tags=["video"])
@@ -118,4 +120,125 @@ def change_resolution(
         media_type="video/mp4",
         filename=f"{source.stem}_{out_width}x{out_height}.mp4",
         background=BackgroundTask(_remove_file, output_path),
+    )
+
+
+# ============================================================
+# S2 Ex 3: chroma subsampling
+# ============================================================
+
+class Subsampling(str, Enum):
+    """Chroma subsampling modes (whitelist; the worker maps them to pix_fmts)."""
+    s444 = "4:4:4"
+    s422 = "4:2:2"
+    s420 = "4:2:0"
+
+
+# Raw (uncompressed, 8-bit) bytes per pixel as halves: Y + Cb + Cr samples.
+# 4:4:4 = 1 + 1 + 1 = 3, 4:2:2 = 1 + 0.5 + 0.5 = 2, 4:2:0 = 1 + 0.25 + 0.25 = 1.5
+RAW_HALF_BYTES_PER_PIXEL = {Subsampling.s444: 6, Subsampling.s422: 4, Subsampling.s420: 3}
+
+# Encoder settings used by the worker's /video/chroma for every mode
+CHROMA_ENCODER = "libx264 preset veryfast, CRF 23, no audio"
+
+
+def _source_video(video: str) -> Path:
+    """Resolve a source video name: 404 if missing, 400 if not a plain video name."""
+    try:
+        source = resolve_video(video)
+    except FileNotFoundError:
+        raise HTTPException(404, "Video not found")
+    if source is None:
+        raise HTTPException(400, "Invalid video name")
+    return source
+
+
+@router.post(
+    "/chroma",
+    response_class=FileResponse,
+    responses={200: {"content": {"video/mp4": {}},
+                     "description": "The re-encoded segment as an MP4 download"}},
+)
+@image_job
+def change_chroma(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+    subsampling: Subsampling = Query(..., description="4:4:4, 4:2:2 or 4:2:0"),
+    start: int = Query(0, ge=0, le=START_MAX_S, description="Start time in seconds"),
+    duration: int = Query(10, ge=1, le=DURATION_MAX_S,
+                          description="Segment length in seconds (max 30)"),
+):
+    """Change the chroma subsampling of a segment of a source video.
+
+    The segment is encoded as H.264 (x264 veryfast, CRF 23, the same for
+    every mode) in yuv444p / yuv422p / yuv420p, without audio, and returned
+    as an MP4 download. The temporary file is deleted after it has been sent.
+    """
+    source = _source_video(video)
+    try:
+        output_path, _ = get_ffmpeg_client().chroma_video(
+            source.name, subsampling.value, start, duration)
+    except Exception as e:
+        raise public_error(502, "Video processing failed", e)
+
+    tag = subsampling.value.replace(":", "")
+    return FileResponse(
+        output_path,
+        media_type="video/mp4",
+        filename=f"{source.stem}_{tag}.mp4",
+        background=BackgroundTask(_remove_file, output_path),
+    )
+
+
+@router.post("/chroma/compare", response_model=ChromaCompareResponse)
+@image_job
+def compare_chroma(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+    start: int = Query(0, ge=0, le=START_MAX_S, description="Start time in seconds"),
+    duration: int = Query(10, ge=1, le=DURATION_MAX_S,
+                          description="Segment length in seconds (max 30)"),
+) -> ChromaCompareResponse:
+    """Encode the same segment in 4:4:4, 4:2:2 and 4:2:0 and compare the sizes.
+
+    For each mode: the output pix_fmt, encoded size and bitrate, and the
+    theoretical raw size (width x height x 3 / 2 / 1.5 bytes x frames), plus
+    both sizes as a ratio of the 4:4:4 one. The three encodes run one after
+    the other; the temporary files are deleted once measured.
+    """
+    source = _source_video(video)
+    client = get_ffmpeg_client()
+    measured = []
+    for mode in Subsampling:
+        output_path = None
+        try:
+            output_path, info = client.chroma_video(source.name, mode.value, start, duration)
+        except Exception as e:
+            raise public_error(502, "Video processing failed", e)
+        finally:
+            if output_path is not None:
+                _remove_file(output_path)
+        measured.append((mode, info))
+
+    first = measured[0][1]          # 4:4:4: the reference for the ratios
+    width, height, frames = first["width"], first["height"], first["frames"]
+    raw_444 = width * height * frames * RAW_HALF_BYTES_PER_PIXEL[Subsampling.s444] // 2
+    modes = []
+    for mode, info in measured:
+        raw = info["width"] * info["height"] * info["frames"] \
+            * RAW_HALF_BYTES_PER_PIXEL[mode] // 2
+        seconds = info["duration"] or duration
+        modes.append(ChromaModeResult(
+            subsampling=mode.value,
+            pix_fmt=info["pix_fmt"],
+            encoded_size_bytes=info["size_bytes"],
+            bitrate_kbps=round(info["size_bytes"] * 8 / seconds / 1000, 1),
+            raw_size_bytes=raw,
+            encoded_ratio_vs_444=round(info["size_bytes"] / first["size_bytes"], 3),
+            raw_ratio_vs_444=round(raw / raw_444, 3),
+        ))
+    return ChromaCompareResponse(
+        video=source.name, start=start, duration=duration,
+        width=width, height=height, frames=frames,
+        encoder=CHROMA_ENCODER, modes=modes,
     )

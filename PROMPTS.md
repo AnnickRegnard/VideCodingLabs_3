@@ -111,9 +111,29 @@ Time budget: this should take a few minutes. If any single command would take mo
 
 **Prompt(s):**
 
+````text
+Exercise 3 of the S2 lab: Chroma subsampling. Statement: "Create an endpoint to change the chroma subsampling of a video. Compare file sizes: 4:4:4 vs 4:2:2 vs 4:2:0." Deliver: endpoint + prompt + size comparison. Follow AI_CONTEXT.md and reuse the video plumbing from exercise 2 (/videos mount, safe name resolution, start/duration limits).
+
+1. New fixed worker operation: input video name, subsampling in a whitelist (4:4:4 → yuv444p, 4:2:2 → yuv422p, 4:2:0 → yuv420p), start and duration (default 0 and 10 s, max 30 s), libx264 with a FIXED CRF (e.g. 23) and preset veryfast for every mode, no audio (-an) so sizes only reflect video, MP4 output on the shared volume. Note in a comment that 4:4:4 and 4:2:2 need the High 4:4:4 / High 4:2:2 profiles, which x264 picks automatically.
+2. API: POST /video/chroma (query params: video, subsampling, start, duration) returns the MP4 as a download, deleting the temp file afterwards. Also POST /video/chroma/compare (video, start, duration) that encodes the same segment in the three modes and returns JSON: for each mode, pix_fmt, encoded file size in bytes, bitrate, and the theoretical raw size (width × height × bytes per pixel × frames: 3 / 2 / 1.5), plus the ratios relative to 4:4:4.
+3. Tests: API tests with the client mocked (each mode, invalid mode → 422, unknown video → 404), and a worker test on a 1-second lavfi testsrc clip that checks the output pix_fmt with ffprobe for each mode.
+4. Verify for real in compose on Big Buck Bunny (10 s): call /video/chroma/compare, confirm each output's pix_fmt with ffprobe in the worker, and save the three outputs to videos/ (gitignored) so I can look at them. Report the timing.
+5. Write docs/ex03_chroma_comparison.md: the command used, a table (mode, pix_fmt, encoded size, bitrate, theoretical raw size, ratio vs 4:4:4 for both), and a short factual note on the encoded ratios vs the raw 3 : 2 : 1.5 ratio. Leave a placeholder "## My interpretation" for me to write myself.
+6. Log my prompt in PROMPTS.md → Exercise 3 (with the agent-log link per the rule), add both endpoints with curl.exe examples to the README, update the status table, run the full test suite once, and propose the commit "feat(s2-ex3): chroma subsampling endpoint + size comparison". Wait for my OK.
+
+Time budget: a few minutes. If any single command would take more than ~2 minutes, stop and tell me.
+````
+
 **Agent log:**
 
+- [Full Claude Code conversation for exercise 3](docs/agent_logs/ex03_chroma_log.txt)
+
 **Verification:**
+
+- Targeted tests in the API container: `pytest tests/test_video_worker.py tests/test_endpoints.py -k chroma` → 59 passed, 1 skipped (real-ffmpeg test). The first run caught a bug: a JSON list as `subsampling` crashed the worker's dict lookup (unhashable); fixed with an `isinstance(..., str)` check.
+- Worker tests with **real ffmpeg** in a throwaway ffmpeg container (same command as Exercise 2) → 50 passed; on a 1-second 320x240 `testsrc` clip each mode is probed as h264, video only, with pix_fmt yuv444p / yuv422p / yuv420p.
+- Live in compose: `POST /video/chroma/compare?video=big_buck_bunny_720p_h264.mov&duration=10` → HTTP 200 in **6.7 s** (encodes 2.57 / 2.16 / 1.76 s). Results in [docs/ex03_chroma_comparison.md](docs/ex03_chroma_comparison.md).
+- The three outputs were downloaded with `POST /video/chroma` to `videos/bbb_chroma_444.mp4`, `_422.mp4`, `_420.mp4` (same byte sizes as the compare run); `ffprobe` in the worker: yuv444p High 4:4:4 Predictive, yuv422p High 4:2:2, yuv420p High, video stream only. `/data` empty afterwards.
 
 **Manual fixes:**
 

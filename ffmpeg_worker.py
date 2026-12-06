@@ -85,6 +85,11 @@ VIDEO_MAX_OUTPUT_BYTES = 200 * 1024 * 1024
 # API client waits longer than this (VIDEO_HTTP_TIMEOUT_S in the client)
 VIDEO_FFMPEG_TIMEOUT_S = 90
 
+# POST /video/chroma (S2 Ex 3): one fixed CRF and preset for every mode, so
+# file sizes differ only because of the chroma subsampling. Subsampling names
+# map to pix_fmts only through PIX_FMT_BY_SUBSAMPLING (whitelist above).
+VIDEO_CHROMA_CRF = 23
+
 # GET /version: the version token from the first line of `ffmpeg -version`
 # ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a short token made of
 # these characters is ever sent back, never ffmpeg's raw output (Ex 10, H).
@@ -223,6 +228,8 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._handle_metrics(data)
         elif path == "/video/resize":
             self._handle_video_resize(data)
+        elif path == "/video/chroma":
+            self._handle_video_chroma(data)
         else:
             self._send_error(404, f"Unknown endpoint: {path}")
 
@@ -460,6 +467,101 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,
         ]
         self._send_result(self._run_ffmpeg(cmd, timeout=VIDEO_FFMPEG_TIMEOUT_S))
+
+    def _handle_video_chroma(self, data):
+        """Re-encode a segment of a source video with another chroma subsampling (S2 Ex 3).
+
+        subsampling must be a key of PIX_FMT_BY_SUBSAMPLING (4:4:4, 4:2:2,
+        4:2:0); start/duration/file names follow the /video/resize rules.
+        Video only (-an), so the output size reflects the video stream alone.
+        On success the output is probed and its pix_fmt, size, frame count
+        and duration are returned (parsed values, never ffprobe's raw output).
+        """
+        subsampling = data.get("subsampling")
+        # isinstance first: an unhashable JSON value (list, dict) cannot be a dict key
+        pix_fmt = PIX_FMT_BY_SUBSAMPLING.get(subsampling) if isinstance(subsampling, str) else None
+        if pix_fmt is None:
+            self._send_error(400, "subsampling must be 4:4:4, 4:2:2 or 4:2:0")
+            return
+        start = self._int_param({"start": data.get("start", 0)}, "start",
+                                0, VIDEO_START_MAX_S)
+        if start is None:
+            return
+        duration = self._int_param({"duration": data.get("duration", 10)}, "duration",
+                                   VIDEO_DURATION_MIN_S, VIDEO_DURATION_MAX_S)
+        if duration is None:
+            return
+        output_name = data.get("output_file")
+        if not isinstance(output_name, str) or not output_name.lower().endswith(".mp4"):
+            self._send_error(400, "output_file must end with .mp4")
+            return
+        input_path = safe_video_path(data.get("input_video"))
+        output_path = safe_path(output_name)
+        if input_path is None or output_path is None:
+            self._send_error(400, "File names must be plain names inside the video/shared directory")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+
+        # Same x264 settings for every mode (fixed CRF + veryfast). 4:4:4 and
+        # 4:2:2 need the High 4:4:4 Predictive / High 4:2:2 profiles; x264
+        # picks the profile from the pix_fmt automatically (yuv420p -> High),
+        # so no -profile:v is passed.
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
+            "-ss", str(start), "-t", str(duration), "-i", input_path,
+            "-map", "0:v:0", "-an",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(VIDEO_CHROMA_CRF),
+            "-pix_fmt", pix_fmt,
+            # no timecode (tmcd) data track copied over from .mov sources
+            "-movflags", "+faststart", "-write_tmcd", "0",
+            "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,
+        ]
+        result = self._run_ffmpeg(cmd, timeout=VIDEO_FFMPEG_TIMEOUT_S)
+        if not result.get("success"):
+            self._send_result(result)
+            return
+        info = self._probe_video(output_path)
+        if info is None:
+            self._send_result({"success": False, "error": "ffprobe of the output failed"})
+            return
+        self._send_json({"success": True, **info})
+
+    def _probe_video(self, path):
+        """pix_fmt, width, height, frames, duration and size of a video, or None.
+
+        Fixed ffprobe command on a path the worker resolved itself; it goes
+        through _run_ffmpeg (timeout, concurrency limit, logging).
+        -count_packets counts the video frames without decoding them.
+        """
+        cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+               "-select_streams", "v:0", "-count_packets",
+               "-show_entries", "stream=pix_fmt,width,height,nb_read_packets:format=duration,size",
+               "-of", "json", path]
+        result = self._run_ffmpeg(cmd)
+        if not result.get("success"):
+            return None
+        try:
+            probe = json.loads(result.get("stdout") or "")
+            stream = probe["streams"][0]
+            info = {
+                "pix_fmt": str(stream["pix_fmt"]),
+                "width": int(stream["width"]),
+                "height": int(stream["height"]),
+                "frames": int(stream["nb_read_packets"]),
+                "duration": float(probe["format"]["duration"]),
+                "size_bytes": int(probe["format"]["size"]),
+            }
+        except (ValueError, KeyError, IndexError, TypeError):
+            logger.warning("ffprobe output not recognised: %r",
+                           (result.get("stdout") or "")[:200])
+            return None
+        # Only a whitelisted pix_fmt name is ever sent back
+        if info["pix_fmt"] not in PIX_FMT_BY_SUBSAMPLING.values():
+            logger.warning("unexpected pix_fmt from ffprobe: %r", info["pix_fmt"][:32])
+            return None
+        return info
 
     def _handle_version(self):
         """Report the installed ffmpeg version.
