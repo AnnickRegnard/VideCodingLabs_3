@@ -1,0 +1,991 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~\Documents\VideoCoding\Lab3\VideCodingLabs_3
+
+
+❯ /clear                                                                        
+
+❯ Exercise 2 of the S2 lab: Resolution. Statement: "Create an endpoint to       
+  change the resolution of Big Buck Bunny (FFmpeg in the backend). Free         
+  interpretation: output as you want." Follow AI_CONTEXT.md.                    
+                                                                                
+  Design (keep it small and fast):                                              
+  1. Video plumbing, done once and reused by later exercises: mount ./videos    
+  read-only at /videos in both containers in docker-compose.yml. The input      
+  video is referenced by file NAME only (e.g. big_buck_bunny_720p_h264.mov),    
+  resolved safely inside /videos (same approach as safe_path: no paths, no      
+  '..'), 404 if it doesn't exist. Add a small GET /video/list endpoint that     
+  lists the available video files, so I can see the exact names in /docs.       
+  2. New fixed worker operation for resizing a video: input name, target width  
+  and height (validated: even numbers, sensible range e.g. 64–3840), start time 
+  and duration (default 0 and 10 s, max 30 s), H.264 output with a fast preset  
+  (veryfast) and AAC audio copied or re-encoded, written as MP4 to the shared   
+  volume. Subprocess timeout well under the worker's limit.                     
+  3. Client method in services/ffmpeg_client.py and an API endpoint POST        
+  /video/resolution with those parameters as query params (also accept presets  
+  like 360p/480p/720p/1080p if it's simple). Return the resulting MP4 as a file 
+  download (FileResponse) and delete the temp file afterwards (background       
+  task).                                                                        
+  4. Tests: API tests with the client mocked (success, invalid size, unknown    
+  video, path tricks like ../), and a worker test using a tiny 1-second lavfi   
+  testsrc clip. Never use the full movie in tests.                              
+  5. Verify for real in compose: rebuild, call /video/list, then POST           
+  /video/resolution on Big Buck Bunny at 640x360 for 10 s; check the output     
+  resolution with ffprobe in the worker container and report file size and      
+  processing time. Save the output to videos/ (gitignored) so I can watch it.   
+  6. Log my prompt verbatim in PROMPTS.md → Exercise 2, add the endpoint with a 
+  curl example (use curl.exe for PowerShell) to the README Endpoints section,   
+  update the status table, run the full test suite once, and propose the commit 
+  "feat(s2-ex2): POST /video/resolution + video mounts". Wait for my OK.        
+                                                                                
+  Time budget: this should take a few minutes. If any single command would take 
+  more than ~2 minutes, stop and tell me instead.                               
+
+  Read 1 file, listed 2 directories, ran 2 shell commands (ctrl+o to expand)
+
+● I've read the code and am writing the Exercise 2 changes now: the compose
+  mounts, a worker operation, the client method, the router and tests. First
+  I'll log your prompt in PROMPTS.md.
+
+● Update(PROMPTS.md)
+  ⎿  Added 14 lines
+      79 
+      80  **Prompt(s):**
+      81 
+      82 +````text                                                       
+      83 +Exercise 2 of the S2 lab: Resolution. Statement: "Create an end
+         +point to change the resolution of Big Buck Bunny (FFmpeg in the
+         + backend). Free interpretation: output as you want." Follow AI_
+         +CONTEXT.md.                                                    
+      84 +                                                               
+      85 +Design (keep it small and fast):                               
+      86 +1. Video plumbing, done once and reused by later exercises: mou
+         +nt ./videos read-only at /videos in both containers in docker-c
+         +ompose.yml. The input video is referenced by file NAME only (e.
+         +g. big_buck_bunny_720p_h264.mov), resolved safely inside /video
+         +s (same approach as safe_path: no paths, no '..'), 404 if it do
+         +esn't exist. Add a small GET /video/list endpoint that lists th
+         +e available video files, so I can see the exact names in /docs.
+      87 +2. New fixed worker operation for resizing a video: input name,
+         + target width and height (validated: even numbers, sensible ran
+         +ge e.g. 64–3840), start time and duration (default 0 and 10 s, 
+         +max 30 s), H.264 output with a fast preset (veryfast) and AAC a
+         +udio copied or re-encoded, written as MP4 to the shared volume.
+         + Subprocess timeout well under the worker's limit.             
+      88 +3. Client method in services/ffmpeg_client.py and an API endpoi
+         +nt POST /video/resolution with those parameters as query params
+         + (also accept presets like 360p/480p/720p/1080p if it's simple)
+         +. Return the resulting MP4 as a file download (FileResponse) an
+         +d delete the temp file afterwards (background task).           
+      89 +4. Tests: API tests with the client mocked (success, invalid si
+         +ze, unknown video, path tricks like ../), and a worker test usi
+         +ng a tiny 1-second lavfi testsrc clip. Never use the full movie
+         + in tests.                                                     
+      90 +5. Verify for real in compose: rebuild, call /video/list, then 
+         +POST /video/resolution on Big Buck Bunny at 640x360 for 10 s; c
+         +heck the output resolution with ffprobe in the worker container
+         + and report file size and processing time. Save the output to v
+         +ideos/ (gitignored) so I can watch it.                         
+      91 +6. Log my prompt verbatim in PROMPTS.md → Exercise 2, add the e
+         +ndpoint with a curl example (use curl.exe for PowerShell) to th
+         +e README Endpoints section, update the status table, run the fu
+         +ll test suite once, and propose the commit "feat(s2-ex2): POST 
+         +/video/resolution + video mounts". Wait for my OK.             
+      92 +                                                               
+      93 +Time budget: this should take a few minutes. If any single comm
+         +and would take more than ~2 minutes, stop and tell me instead. 
+      94 +````                                                           
+      95 +                                                               
+      96  **Agent log:**
+      97 
+      98  **Verification:**
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● No local Python; I'll use the Edit tool.
+
+● Update(docker-compose.yml)
+  ⎿  Added 3 lines
+      14      environment:
+      15        - FFMPEG_SERVICE_URL=http://ffmpeg:8080
+      16        - SHARED_DATA_DIR=/data
+      17 +      - VIDEOS_DIR=/videos                                     
+      18      volumes:
+      19        - shared_data:/data
+      20 +      # S2: source videos (Big Buck Bunny), read-only; outputs 
+         +go to /data                                                    
+      21 +      - ./videos:/videos:ro                                    
+      22      networks:
+      23        - practice1-network
+      24      depends_on:
+
+● Update(docker-compose.yml)
+  ⎿  Added 3 lines
+      52      environment:
+      53        # Same shared-volume setting as the api service; read by 
+          ffmpeg_worker.py (Ex 9, #16)
+      54        - SHARED_DATA_DIR=/data
+      55 +      - VIDEOS_DIR=/videos                                     
+      56      volumes:
+      57        - shared_data:/data
+      58 +      # S2: source videos, read-only (same mount as the api ser
+         +vice)                                                          
+      59 +      - ./videos:/videos:ro                                    
+      60      networks:
+      61        - practice1-network
+      62      # Worker /health check via Python urllib (no curl in the im
+          age) (Ex 9, #11)
+
+● Now the worker operation.
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 17 lines
+      68      "4:2:0": "yuv420p",
+      69  }
+      70 
+      71 +# S2 videos: source files are read from VIDEOS_DIR (./videos mo
+         +unted                                                          
+      72 +# read-only), outputs are written to DATA_DIR like every other 
+         +operation.                                                     
+      73 +VIDEOS_DIR = os.environ.get("VIDEOS_DIR", "/videos")           
+      74 +VIDEO_EXTENSIONS = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".
+         +m4v")                                                          
+      75 +                                                               
+      76 +# POST /video/resize (S2 Ex 2). Video outputs cannot use OUTPUT
+         +_LIMITS                                                        
+      77 +# (-frames:v 1 is for images): they are capped by duration and 
+         +file size                                                      
+      78 +# instead, and ffmpeg gets a longer timeout than the image oper
+         +ations.                                                        
+      79 +VIDEO_WIDTH_MIN, VIDEO_WIDTH_MAX = 64, 3840                    
+      80 +VIDEO_HEIGHT_MIN, VIDEO_HEIGHT_MAX = 64, 2160                  
+      81 +VIDEO_START_MAX_S = 86_400          # seek at most 24 h into th
+         +e source                                                       
+      82 +VIDEO_DURATION_MIN_S, VIDEO_DURATION_MAX_S = 1, 30             
+      83 +VIDEO_MAX_OUTPUT_BYTES = 200 * 1024 * 1024                     
+      84 +# 30 s of 4K output with x264 veryfast on 2 CPUs stays well bel
+         +ow this; the                                                   
+      85 +# API client waits longer than this (VIDEO_HTTP_TIMEOUT_S in th
+         +e client)                                                      
+      86 +VIDEO_FFMPEG_TIMEOUT_S = 90                                    
+      87 +                                                               
+      88  # GET /version: the version token from the first line of `ffmpe
+          g -version`
+      89  # ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a shor
+          t token made of
+      90  # these characters is ever sent back, never ffmpeg's raw output
+           (Ex 10, H).
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 19 lines, removed 4 lines
+       91  FFMPEG_VERSION_RE = re.compile(r"^ffmpeg version ([A-Za-z0-9.+
+           ~_:-]{1,64})(?=\s|$)")
+       92 
+       93 
+       94 -def safe_path(name):                                          
+       95 -    """Map a client-supplied file name to a path inside DATA_D
+          -IR, or None.                                                  
+       94 +def _plain_name_in(base_dir, name):                           
+       95 +    """Map a plain file name to a path directly inside base_di
+          +r, or None.                                                   
+       96 
+       97      Only plain file names are accepted (Ex 10, B): no absolute
+            paths, no
+       98      directory parts, no '..', and the resolved path (symlinks
+           followed)
+       99 -    must still be inside DATA_DIR.                            
+       99 +    must still be inside base_dir.                            
+      100      """
+      101      if not isinstance(name, str) or not name or name in (".",
+           ".."):
+      102          return None
+     ...
+      104          return None
+      105      if name != os.path.basename(name):
+      106          return None
+      107 -    base = os.path.realpath(DATA_DIR)                         
+      107 +    base = os.path.realpath(base_dir)                         
+      108      path = os.path.realpath(os.path.join(base, name))
+      109      if os.path.dirname(path) != base:
+      110          return None
+      111      return path
+      112 
+      113 
+      114 +def safe_path(name):                                          
+      115 +    """Map a client-supplied file name to a path inside DATA_D
+          +IR, or None."""                                               
+      116 +    return _plain_name_in(DATA_DIR, name)                     
+      117 +                                                              
+      118 +                                                              
+      119 +def safe_video_path(name):                                    
+      120 +    """Map a source video name to a path inside VIDEOS_DIR, or
+          + None (S2).                                                   
+      121 +                                                              
+      122 +    Same rules as safe_path, plus the name must have a video e
+          +xtension.                                                     
+      123 +    """                                                       
+      124 +    if not isinstance(name, str) or not name.lower().endswith(
+          +VIDEO_EXTENSIONS):                                            
+      125 +        return None                                           
+      126 +    return _plain_name_in(VIDEOS_DIR, name)                   
+      127 +                                                              
+      128 +                                                              
+      129  def parse_metric(metric, stderr):
+      130      """Average PSNR ("average:") or SSIM ("All:") from ffmpeg 
+           stderr; 0.0 if missing."""
+      131      key = "average:" if metric == "psnr" else "All:"
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 2 lines
+      221              self._handle_encode_jpeg2000(data)
+      222          elif path == "/metrics":
+      223              self._handle_metrics(data)
+      224 +        elif path == "/video/resize":                         
+      225 +            self._handle_video_resize(data)                   
+      226          else:
+      227              self._send_error(404, f"Unknown endpoint: {path}")
+      228 
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 56 lines
+      404              metrics[metric] = parse_metric(metric, result.get(
+           "stderr", ""))
+      405          self._send_json({"success": True, **metrics})
+      406 
+      407 +    def _handle_video_resize(self, data):                     
+      408 +        """Change the resolution of a segment of a source vide
+          +o (S2 Ex 2).                                                  
+      409 +                                                              
+      410 +        Input: a video name in VIDEOS_DIR; output: an .mp4 nam
+          +e in DATA_DIR.                                                
+      411 +        Only validated ints reach the command: width/height (e
+          +ven, so                                                       
+      412 +        yuv420p H.264 can encode them), start and duration in 
+          +seconds.                                                      
+      413 +        """                                                   
+      414 +        width = self._int_param(data, "width", VIDEO_WIDTH_MIN
+          +, VIDEO_WIDTH_MAX)                                            
+      415 +        if width is None:                                     
+      416 +            return                                            
+      417 +        height = self._int_param(data, "height", VIDEO_HEIGHT_
+          +MIN, VIDEO_HEIGHT_MAX)                                        
+      418 +        if height is None:                                    
+      419 +            return                                            
+      420 +        if width % 2 or height % 2:                           
+      421 +            self._send_error(400, "width and height must be ev
+          +en")                                                          
+      422 +            return                                            
+      423 +        start = self._int_param({"start": data.get("start", 0)
+          +}, "start",                                                   
+      424 +                                0, VIDEO_START_MAX_S)         
+      425 +        if start is None:                                     
+      426 +            return                                            
+      427 +        duration = self._int_param({"duration": data.get("dura
+          +tion", 10)}, "duration",                                      
+      428 +                                   VIDEO_DURATION_MIN_S, VIDEO
+          +_DURATION_MAX_S)                                              
+      429 +        if duration is None:                                  
+      430 +            return                                            
+      431 +                                                              
+      432 +        input_name = data.get("input_video")                  
+      433 +        output_name = data.get("output_file")                 
+      434 +        if not isinstance(output_name, str) or not output_name
+          +.lower().endswith(".mp4"):                                    
+      435 +            self._send_error(400, "output_file must end with .
+          +mp4")                                                         
+      436 +            return                                            
+      437 +        input_path = safe_video_path(input_name)              
+      438 +        output_path = safe_path(output_name)                  
+      439 +        if input_path is None or output_path is None:         
+      440 +            self._send_error(400, "File names must be plain na
+          +mes inside the video/shared directory")                       
+      441 +            return                                            
+      442 +        if not os.path.isfile(input_path):                    
+      443 +            self._send_error(404, "Input video not found")    
+      444 +            return                                            
+      445 +                                                              
+      446 +        # -ss/-t before -i: fast input seeking, only the segme
+          +nt is decoded.                                                
+      447 +        # Only the first video and (if any) first audio stream
+          + are kept.                                                    
+      448 +        # setsar=1: the output has exactly the requested pixel
+          + size and                                                     
+      449 +        # square pixels (no stretching hidden in the sample as
+          +pect ratio).                                                  
+      450 +        cmd = [                                               
+      451 +            "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
+      452 +            "-ss", str(start), "-t", str(duration), "-i", inpu
+          +t_path,                                                       
+      453 +            "-map", "0:v:0", "-map", "0:a:0?",                
+      454 +            "-vf", f"scale={width:d}:{height:d},setsar=1",    
+      455 +            "-c:v", "libx264", "-preset", "veryfast", "-crf", 
+          +"23",                                                         
+      456 +            "-pix_fmt", "yuv420p",                            
+      457 +            "-c:a", "aac", "-b:a", "128k",                    
+      458 +            "-movflags", "+faststart",                        
+      459 +            "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,  
+      460 +        ]                                                     
+      461 +        self._send_result(self._run_ffmpeg(cmd, timeout=VIDEO_
+          +FFMPEG_TIMEOUT_S))                                            
+      462 +                                                              
+      463      def _handle_version(self):
+      464          """Report the installed ffmpeg version.
+      465 
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 5 lines, removed 2 lines
+      477              return
+      478          self._send_json({"success": True, "ffmpeg_version": ve
+           rsion})
+      479 
+      480 -    def _run_ffmpeg(self, cmd):                               
+      481 -        """Run ffmpeg command and return result dict."""      
+      480 +    def _run_ffmpeg(self, cmd, timeout=FFMPEG_TIMEOUT_S):     
+      481 +        """Run ffmpeg command and return result dict.         
+      482 +                                                              
+      483 +        timeout: seconds before ffmpeg is killed (videos use a
+          + longer one).                                                 
+      484 +        """                                                   
+      485          # Log the exact command, its return code and duration 
+           (Ex 10).
+      486          # shlex.join quotes each argument so the log line is u
+           nambiguous.
+      487          start = time.monotonic()
+
+● Bash(sed -i 's/                timeout=FFMPEG_TIMEOUT_S,\r\?$/
+      timeout=timeout,/' ffmpeg_worker.py && sed -i 's/"error": f"FFmpeg timeout
+      ({FFMPEG_TIM…)
+  ⎿  78:# instead, and ffmpeg gets a longer timeout than the image operatio
+     ns.
+     183:    # socket timeout for every read/write on the connection (Ex 10
+     … +13 lines (ctrl+o to expand)
+  ⎿  1 file changed (binary, mode only, too large, or hidden by a Read 
+     rule)
+     ffmpeg_worker.py
+
+● Now the client: video name helpers (no ffmpeg needed, the API sees /videos
+  too) and the resize_video method.
+
+● Update(services\ffmpeg_client.py)
+  ⎿  Added 51 lines
+      14  from PIL import Image
+      15 
+      16 
+      17 +# ============================================================ 
+      18 +# S2 source videos (./videos mounted read-only at /videos)     
+      19 +# ============================================================ 
+      20 +                                                               
+      21 +# Must match VIDEO_EXTENSIONS in ffmpeg_worker.py              
+      22 +VIDEO_EXTENSIONS = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".
+         +m4v")                                                          
+      23 +                                                               
+      24 +                                                               
+      25 +def videos_dir() -> Path:                                      
+      26 +    """Directory with the source videos, read at call time (tes
+         +ts override it)."""                                            
+      27 +    return Path(os.environ.get("VIDEOS_DIR", "/videos"))       
+      28 +                                                               
+      29 +                                                               
+      30 +def list_videos() -> list:                                     
+      31 +    """Names and sizes of the video files directly inside video
+         +s_dir()."""                                                    
+      32 +    base = videos_dir()                                        
+      33 +    if not base.is_dir():                                      
+      34 +        return []                                              
+      35 +    videos = []                                                
+      36 +    for entry in sorted(base.iterdir()):                       
+      37 +        if entry.name.startswith(".") or not entry.name.lower()
+         +.endswith(VIDEO_EXTENSIONS):                                   
+      38 +            continue                                           
+      39 +        if resolve_video(entry.name, must_exist=False) is None 
+         +or not entry.is_file():                                        
+      40 +            continue   # e.g. a symlink pointing outside the di
+         +rectory                                                        
+      41 +        videos.append({"name": entry.name, "size_bytes": entry.
+         +stat().st_size})                                               
+      42 +    return videos                                              
+      43 +                                                               
+      44 +                                                               
+      45 +def resolve_video(name: str, must_exist: bool = True) -> Option
+         +al[Path]:                                                      
+      46 +    """Path of a source video given by plain file name, or None
+         + if invalid.                                                   
+      47 +                                                               
+      48 +    Same rules as safe_path() in the worker: no absolute paths,
+         + no directory                                                  
+      49 +    parts, no '..', a video extension, and the resolved path (s
+         +ymlinks                                                        
+      50 +    followed) directly inside videos_dir(). With must_exist, a 
+         +name that is                                                   
+      51 +    valid but not an existing file raises FileNotFoundError.   
+      52 +    """                                                        
+      53 +    if not isinstance(name, str) or not name or name in (".", "
+         +.."):                                                          
+      54 +        return None                                            
+      55 +    if "/" in name or "\\" in name or "\x00" in name or os.path
+         +.isabs(name):                                                  
+      56 +        return None                                            
+      57 +    if not name.lower().endswith(VIDEO_EXTENSIONS):            
+      58 +        return None                                            
+      59 +    base = videos_dir().resolve()                              
+      60 +    path = (base / name).resolve()                             
+      61 +    if path.parent != base:                                    
+      62 +        return None                                            
+      63 +    if must_exist and not path.is_file():                      
+      64 +        raise FileNotFoundError(name)                          
+      65 +    return path                                                
+      66 +                                                               
+      67 +                                                               
+      68  class FFmpegClient:
+      69      """Client for communicating with the FFmpeg HTTP worker ser
+          vice."""
+      70 
+
+● Update(services\ffmpeg_client.py)
+  ⎿  Added 44 lines
+      112              raise RuntimeError(f"FFmpeg worker /version failed
+           : HTTP {response.status_code}")
+      113          return version
+      114 
+      115 +    # Longer than VIDEO_FFMPEG_TIMEOUT_S (90 s) in the worker,
+          + so the worker                                                
+      116 +    # always answers (success or timeout failure) before the c
+          +lient gives up                                                
+      117 +    VIDEO_HTTP_TIMEOUT_S = 120                                
+      118 +                                                              
+      119 +    def resize_video(self, video: str, width: int, height: int
+          +,                                                             
+      120 +                     start: int = 0, duration: int = 10) -> Pa
+          +th:                                                           
+      121 +        """Re-encode a segment of a source video at width x he
+          +ight (S2 Ex 2).                                               
+      122 +                                                              
+      123 +        Calls the worker's fixed /video/resize operation. The 
+          +output MP4 is                                                 
+      124 +        written to the shared data dir under a uuid name; the 
+          +caller must                                                   
+      125 +        delete the returned file when done. On failure no file
+          + is left.                                                     
+      126 +                                                              
+      127 +        Raises:                                               
+      128 +            RuntimeError: worker not configured, unreachable o
+          +r failing.                                                    
+      129 +        """                                                   
+      130 +        if not self.base_url:                                 
+      131 +            raise RuntimeError("FFMPEG_SERVICE_URL is not set"
+          +)                                                             
+      132 +        output_filename = f"video_resize_{uuid.uuid4().hex}.mp
+          +4"                                                            
+      133 +        output_path = self.shared_data_dir / output_filename  
+      134 +        try:                                                  
+      135 +            response = requests.post(                         
+      136 +                f"{self.base_url}/video/resize",              
+      137 +                json={"input_video": video, "output_file": out
+          +put_filename,                                                 
+      138 +                      "width": width, "height": height,       
+      139 +                      "start": start, "duration": duration},  
+      140 +                timeout=self.VIDEO_HTTP_TIMEOUT_S,            
+      141 +            )                                                 
+      142 +            try:                                              
+      143 +                result = response.json()                      
+      144 +            except ValueError:                                
+      145 +                result = {}                                   
+      146 +            if response.status_code != 200 or not result.get("
+          +success"):                                                    
+      147 +                raise RuntimeError(f"FFmpeg /video/resize fail
+          +ed: HTTP "                                                    
+      148 +                                   f"{response.status_code} {r
+          +esult.get('error')}")                                         
+      149 +            if not output_path.is_file() or output_path.stat()
+          +.st_size == 0:                                                
+      150 +                raise RuntimeError("FFmpeg /video/resize produ
+          +ced no output")                                               
+      151 +            return output_path                                
+      152 +        except requests.RequestException as e:                
+      153 +            self._cleanup(output_filename)                    
+      154 +            raise RuntimeError(f"FFmpeg worker /video/resize u
+          +nreachable: {e}") from e                                      
+      155 +        except Exception:                                     
+      156 +            self._cleanup(output_filename)                    
+      157 +            raise                                             
+      158 +                                                              
+      159      def _save_temp_image(self, img_array: np.ndarray, prefix: 
+           str = "input") -> str:
+      160          """Save image array to shared data directory, return f
+           ilename."""
+      161          filename = f"{prefix}_{uuid.uuid4().hex}.png"
+
+● Now the router and schemas.
+
+● Update(app\schemas.py)
+  ⎿  Added 11 lines
+       88      ffmpeg_version: str = Field(..., description="FFmpeg versi
+           on used by the worker")
+       89 
+       90 
+       91 +class VideoInfo(BaseModel):                                   
+       92 +    """One source video available in /videos (S2)."""         
+       93 +    name: str = Field(..., description="File name to pass as `
+          +video`")                                                      
+       94 +    size_bytes: int = Field(..., description="File size in byt
+          +es")                                                          
+       95 +                                                              
+       96 +                                                              
+       97 +class VideoListResponse(BaseModel):                           
+       98 +    """Response for GET /video/list."""                       
+       99 +    videos: List[VideoInfo] = Field(..., description="Availabl
+          +e source videos")                                             
+      100 +                                                              
+      101 +                                                              
+      102  class BattleCompressionResult(BaseModel):
+      103      """Result for a single compression method in battle."""
+      104      size_bytes: int = Field(..., description="Output file size
+            in bytes")
+
+  Read 1 file (ctrl+o to expand)
+
+● Write(app\routers\video.py)
+  ⎿  Wrote 121 lines to app\routers\video.py
+       1 """Video endpoints (S2 MPEG-4 lab).
+       2 
+       3 GET  /video/list        names of the source videos in /videos
+       4 POST /video/resolution  re-encode a segment of a video at anothe
+         r resolution (Ex 2)
+       5 
+       6 Source videos are referenced by plain file name only and resolve
+         d inside
+       7 /videos (mounted read-only). FFmpeg runs only in the worker.
+       8 """
+     … +113 lines (ctrl+o to expand)
+
+● Bash(sed -i 's/^from app.routers import color, image, jpeg, battle,
+      version/from app.routers import color, image, jpeg, battle, version,
+      video/; s/^app.include_route…)  ⎿  warning: in the working copy of 'app/main.py', LF will be replaced by
+     CRLF the next time Git touches it
+     diff --git a/app/main.py b/app/main.py
+     … +30 lines (ctrl+o to expand)
+  ⎿  Updated app\main.py +5 -2
+       8  from app.errors import validation_error_handler
+       9  from app.limits import BodySizeLimitMiddleware, MAX_JSON_BODY_B
+          YTES, MAX_REQUEST_BYTES
+      10  # Import routers
+      11 -from app.routers import color, image, jpeg, battle, version    
+      11 +from app.routers import color, image, jpeg, battle, version, vi
+         +deo                                                            
+      12 
+      13  # Create the FastAPI application with title "practice1"
+      14  app = FastAPI(
+     ...
+      31  app.include_router(jpeg.router)
+      32  app.include_router(battle.router)
+      33  app.include_router(version.router)
+      34 +app.include_router(video.router)                               
+      35 
+      36 
+      37  @app.get("/health", tags=["health"])
+     ...
+      57              "resize": "/image/resize",
+      58              "chroma": "/image/chroma",
+      59              "jpeg_encode": "/jpeg/encode",
+      59 -            "battle": "/battle"                                
+      60 +            "battle": "/battle",                               
+      61 +            "video_list": "/video/list",                       
+      62 +            "video_resolution": "/video/resolution"            
+      63          }
+      64      }
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I'm adding API tests to tests/test_endpoints.py and putting the worker tests
+  in a new tests/test_video_worker.py, which can run its real-ffmpeg test inside
+  the ffmpeg container. · summary
+
+● Bash(cat >> tests/test_endpoints.py <<'EOF'…)
+  ⎿  Updated tests\test_endpoints.py +190
+      595      monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+      596      with pytest.raises(RuntimeError):
+      597          FFmpegClient(shared_data_dir=str(tmp_path)).ffmpeg_ver
+           sion()
+      598 +                                                              
+      599 +                                                              
+      600 +# ============================================================
+      601 +# S2 Ex 2: GET /video/list, POST /video/resolution            
+      602 +# ============================================================
+      603 +                                                              
+      604 +VIDEO_CLIENT_PATCH = "app.routers.video.get_ffmpeg_client"    
+      605 +                                                              
+      606 +                                                              
+      607 +@pytest.fixture                                               
+      608 +def videos(tmp_path, monkeypatch):                            
+      609 +    """A fake /videos dir with one (fake) clip; returns (video
+          +s_dir, data_dir)."""                                          
+      610 +    videos_dir = tmp_path / "videos"                          
+      611 +    data_dir = tmp_path / "data"                              
+      612 +    videos_dir.mkdir()                                        
+      613 +    data_dir.mkdir()                                          
+      614 +    (videos_dir / "clip.mp4").write_bytes(b"not really a video
+          +")                                                            
+      615 +    (videos_dir / "notes.txt").write_text("not a video")      
+      616 +    (tmp_path / "secret.mp4").write_bytes(b"outside /videos") 
+      617 +    monkeypatch.setenv("VIDEOS_DIR", str(videos_dir))         
+      618 +    return videos_dir, data_dir                               
+      619 +                                                              
+      620 +                                                              
+      621 +def _fake_output(data_dir, content=b"fake mp4 bytes"):        
+      622 +    """Stand-in for the worker's output file in the shared dir
+          +."""                                                          
+      623 +    out = data_dir / "video_resize_test.mp4"                  
+      624 +    out.write_bytes(content)                                  
+      625 +    return out                                                
+      626 +                                                              
+      627 +                                                              
+      628 +def test_video_list(videos):                                  
+      629 +    """Only video files are listed, with their size."""       
+      630 +    response = client.get("/video/list")                      
+      631 +    assert response.status_code == 200                        
+      632 +    assert response.json() == {"videos": [{"name": "clip.mp4",
+          + "size_bytes": 18}]}                                          
+      633 +                                                              
+      634 +                                                              
+     … +153 lines (ctrl+o to expand)
+
+● Write(tests\test_video_worker.py)
+  ⎿  Wrote 169 lines to tests\test_video_worker.py
+       1 """Tests for the worker's /video/resize operation (S2 Ex 2).
+       2 
+       3 Like tests/test_security.py, the real FFmpegHandler is started i
+         n a thread
+       4 with DATA_DIR (and here VIDEOS_DIR) pointing at pytest tmp dirs.
+       5 
+       6 - Most tests replace subprocess.run with FakeFFmpeg and assert o
+         n the
+       7   command the worker builds and on the validation.
+       8 - test_video_resize_real_ffmpeg runs real ffmpeg on a tiny 1-sec
+     … +162 lines (~7 KB) (ctrl+o to expand)
+
+● Rebuilding both images (worker and API code both changed) and running the
+  targeted tests.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Targeted tests pass (64 passed), but the real-ffmpeg test was skipped since
+  the API image lacks ffmpeg. I'm running it once in a throwaway ffmpeg
+  container with pytest and requests installed there, leaving the image
+  unchanged. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All 25 passed there, including the real testsrc test. Now the live check on
+  Big Buck Bunny.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The 640x360 H.264 + AAC output checks out and /data is empty afterwards, but a
+  stray timecode track gets copied in from the .mov, so I'm disabling it with
+  -write_tmcd 0 and rebuilding only the worker. · summary
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 2 lines, removed 1 line
+      455              "-c:v", "libx264", "-preset", "veryfast", "-crf",
+           "23",
+      456              "-pix_fmt", "yuv420p",
+      457              "-c:a", "aac", "-b:a", "128k",
+      458 -            "-movflags", "+faststart",                        
+      458 +            # no timecode (tmcd) data track copied over from .
+          +mov sources                                                   
+      459 +            "-movflags", "+faststart", "-write_tmcd", "0",    
+      460              "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,
+      461          ]
+      462          self._send_result(self._run_ffmpeg(cmd, timeout=VIDEO_
+           FFMPEG_TIMEOUT_S))
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Clean now: only video + audio, 640x360, 10.0 s, 579,892 bytes, about 1 s end
+  to end. Now the docs. I'll also update AI_CONTEXT.md, which still says the
+  /videos mount doesn't exist.
+
+  Searched for 1 pattern, read 1 file (ctrl+o to expand)
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 9 lines, removed 5 lines
+       86  - Big Buck Bunny is on the host in `./videos/` (currently
+       87    `big_buck_bunny_720p_h264.mov`). `videos/` and all video ext
+           ensions are in
+       88    `.gitignore` and `.dockerignore`: **never commit or bake a v
+           ideo into an image.**
+       89 -- S2 convention: mount `./videos` read-only at `/videos` in **
+          -both** containers;                                            
+       90 -  outputs go to the shared volume `/data`.                    
+       91 -- Not done yet: `docker-compose.yml` has no `/videos` mount, a
+          -nd `safe_path()`                                              
+       92 -  only accepts files inside `/data`. Reading from `/videos` ne
+          -eds a separate,                                               
+       93 -  equally strict check (plain name, resolved inside `/videos`)
+          -.                                                             
+       89 +- `./videos` is mounted read-only at `/videos` in **both** con
+          +tainers                                                       
+       90 +  (env `VIDEOS_DIR=/videos`); outputs go to the shared volume 
+          +`/data`.                                                      
+       91 +- Source videos are passed by plain file name only: `safe_vide
+          +o_path()` in the                                              
+       92 +  worker and `resolve_video()` in `services/ffmpeg_client.py` 
+          +(same rules as                                                
+       93 +  `safe_path()`, plus a video extension). `GET /video/list` sh
+          +ows the names.                                                
+       94 +- Worker `/video/resize` (S2 Ex 2): even `width` 64..3840 / `h
+          +eight` 64..2160,                                              
+       95 +  `start` 0..86400 s, `duration` 1..30 s; H.264 veryfast + AAC
+          + MP4, `-fs 200MB`,                                            
+       96 +  ffmpeg timeout 90 s (`_run_ffmpeg(cmd, timeout=...)`), clien
+          +t HTTP timeout 120 s.                                         
+       97 +  The API returns the MP4 with `FileResponse` and deletes it i
+          +n a background task.                                          
+       98 
+       99  ## 6. Testing
+      100 
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 2 lines, removed 2 lines
+      74  - JSON body ≤ 64 KB, socket timeout 10 s, ffmpeg timeout 30 s,
+          max 4 ffmpeg
+      75    processes (503-style "busy" after 30 s), success/failure only
+           in responses,
+      76    details in `docker compose logs ffmpeg`.
+      77 -- Video work will need its own output limits (`-frames:v 1` is 
+         -for images) and                                                
+      78 -  must keep a timeout and a size cap.                          
+      77 +- Video operations do not use `-frames:v 1` (images only); they
+         + are capped by                                                 
+      78 +  a max duration, `-fs` and their own ffmpeg timeout instead (s
+         +ee section 5).                                                 
+      79 
+      80  Containers: both run as non-root user `app` UID/GID 1000 (same
+          in both images,
+      81  so either can delete the other's files in `/data`). Limits: api
+           1.5 GB / 2 CPU /
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 1 line
+      45    - `/encode/jpeg` – `q` int 2..31, output `.jpg/.jpeg`
+      46    - `/encode/jpeg2000` – `compression_level` int 1..100000, out
+          put `.jp2`
+      47    - `/metrics` – PSNR + SSIM of `distorted_file` vs `reference_
+          file` (parsed in the worker)
+      48 +  - `/video/resize` – `input_video` from `/videos`, output `.mp
+         +4` (section 5)                                                 
+      49  - Every file name goes through `safe_path()`: plain names only,
+           resolved inside
+      50    `DATA_DIR`, symlink escapes rejected. The output extension is
+           fixed by the operation.
+      51  - Every command gets `-protocol_whitelist file -max_pixels 2500
+          0000`; image
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 2 lines, removed 1 line
+      10  - Python only. PEP 8, commented code, docstrings. When code is
+          copied or adapted
+      11    from a source, cite the URL in a comment next to it.
+      12  - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-
+          to-yuv`,
+      13 -  `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encod
+         -e`, `POST /battle`.                                            
+      13 +  `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encod
+         +e`, `POST /battle`,                                            
+      14 +  `GET /version`, `GET /video/list`, `POST /video/resolution`. 
+      15  - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`,
+          `errors.py`),
+      16    `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py
+          `, `tests/`.
+      17 
+
+● Now the README and PROMPTS.md.
+
+● Update(README.md)
+  ⎿  Added 30 lines, removed 1 line
+      26 
+      27  ## Endpoints
+      28 
+      29 -_To be filled in during the lab._                              
+      29 +Source videos are mounted read-only at `/videos` in both contai
+         +ners (`./videos` on the host) and are referenced by **file name
+         + only**. Outputs are written to the shared volume and deleted a
+         +fter they are sent.                                            
+      30 
+      31 +### `GET /video/list`                                          
+      32 +                                                               
+      33 +Lists the video files in `videos/`, with the exact names to use
+         + as `video`.                                                   
+      34 +                                                               
+      35 +```powershell                                                  
+      36 +curl.exe http://127.0.0.1:8000/video/list                      
+      37 +# {"videos":[{"name":"big_buck_bunny_720p_h264.mov","size_bytes
+         +":416751190}]}                                                 
+      38 +```                                                            
+      39 +                                                               
+      40 +### `POST /video/resolution` (Exercise 2)                      
+      41 +                                                               
+      42 +Re-encodes a segment of a video at another resolution and retur
+         +ns it as an MP4 download (H.264 x264 `veryfast` CRF 23 + AAC 12
+         +8 kb/s, square pixels).                                        
+      43 +                                                               
+      44 +| Query param | Default | Rules |                              
+      45 +|-------------|---------|-------|                              
+      46 +| `video` | (required) | plain file name from `/video/list` (40
+         +0 for paths, 404 if missing) |                                 
+      47 +| `preset` | – | `360p` (640x360), `480p` (854x480), `720p` (12
+         +80x720), `1080p` (1920x1080) |                                 
+      48 +| `width`, `height` | – | instead of `preset`: even numbers, wi
+         +dth 64–3840, height 64–2160 |                                  
+      49 +| `start` | `0` | seconds into the video |                     
+      50 +| `duration` | `10` | seconds, 1–30 |                          
+      51 +                                                               
+      52 +```powershell                                                  
+      53 +# 10 s of Big Buck Bunny at 640x360, saved to videos/ (gitignor
+         +ed)                                                            
+      54 +curl.exe -X POST -o videos/bbb_640x360.mp4 "http://127.0.0.1:80
+         +00/video/resolution?video=big_buck_bunny_720p_h264.mov&width=64
+         +0&height=360&duration=10"                                      
+      55 +                                                               
+      56 +# Same with a preset, 5 s starting at 1 min                    
+      57 +curl.exe -X POST -o videos/bbb_480p.mp4 "http://127.0.0.1:8000/
+         +video/resolution?video=big_buck_bunny_720p_h264.mov&preset=480p
+         +&start=60&duration=5"                                          
+      58 +```                                                            
+      59 +                                                               
+      60  ## Exercise status
+      61 
+      62  | Exercise | Topic | Endpoint(s) | Status |
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      62  | Exercise | Topic | Endpoint(s) | Status |
+      63  |----------|-------|-------------|--------|
+      64  | 1 | AI context file: [AI_CONTEXT.md](AI_CONTEXT.md), [with/wi
+          thout context comparison](docs/ex01_context_comparison.md) | `G
+          ET /version` (test task) | ✅ Done |
+      65 -| 2 | | | ⬜ To do |                                           
+      65 +| 2 | Resolution change of Big Buck Bunny (H.264/AAC MP4) | `PO
+         +ST /video/resolution`, `GET /video/list` | ✅ Done |           
+      66  | 3 | | | ⬜ To do |
+      67  | 4 | | | ⬜ To do |
+      68  | 5 | | | ⬜ To do |
+
+● Update(PROMPTS.md)
+  ⎿  Added 8 lines
+       97 
+       98  **Verification:**
+       99 
+      100 +- Targeted tests in the API container: `pytest tests/test_vide
+          +o_worker.py tests/test_endpoints.py -k "video or root"` → 64 p
+          +assed, 1 skipped (the real-ffmpeg test; the API image has no f
+          +fmpeg).                                                       
+      101 +- Worker tests with **real ffmpeg** on a 1-second 320x240 lavf
+          +i `testsrc` clip, run once in a throwaway ffmpeg container (py
+          +test/requests installed with apt only for that run, image unch
+          +anged):                                                       
+      102 +  `docker compose run --rm --no-deps --user root --entrypoint 
+          +sh -e PYTHONPATH=/src -v "<repo>:/src:ro" ffmpeg -c "apt-get u
+          +pdate && apt-get install -y python3-pytest python3-requests &&
+          + cd /src && python3 -m pytest -p no:cacheprovider tests/test_v
+          +ideo_worker.py"` → 25 passed (output probed as h264 128x96 + a
+          +ac).                                                          
+      103 +- Live in compose: `GET /video/list` → `big_buck_bunny_720p_h2
+          +64.mov` (416,751,190 bytes); `POST /video/resolution?video=big
+          +_buck_bunny_720p_h264.mov&width=640&height=360&duration=10` → 
+          +HTTP 200, **579,892 bytes, 0.98 s** total (ffmpeg 0.97 s in th
+          +e worker log), saved as `videos/bbb_640x360.mp4`.             
+      104 +- `ffprobe` in the worker container: h264 640x360 SAR 1:1 + aa
+          +c, duration 10.000 s. `/data` empty afterwards (temp file dele
+          +ted).                                                         
+      105 +- The first live run also had a `data` stream (timecode track 
+          +copied from the `.mov`); fixed with `-write_tmcd 0` and re-che
+          +cked.                                                         
+      106 +- Error cases live: `video=../etc/passwd.mp4` → 400 `Invalid v
+          +ideo name`; `video=nope.mov` → 404 `Video not found`.         
+      107 +                                                              
+      108  **Manual fixes:**
+      109 
+      110  ## Exercise 3
+
+● Full test suite (the API image needs a rebuild first so it has the -write_tmcd
+  test-file state; tests are baked in).
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● Exercise 2 is finished but not committed: POST /video/resolution resized 10 s
+  of Big Buck Bunny to 640x360 in about 1 second. The full test suite passed
+  with 268 tests, 1 skipped and 88% coverage.
+
+  What I built
+  - Video mounts: ./videos is now mounted read-only at /videos in both
+    containers, with VIDEOS_DIR=/videos. Videos are given by plain file name
+    only, and both the worker and the API check the name the same way safe_path
+    does. A path or a symlink pointing outside /videos gets 400; a valid name
+    that doesn't exist gets 404.
+  - Worker operation /video/resize in ffmpeg_worker.py:
+    - Width and height must be even; width 64–3840, height 64–2160.
+    - Start defaults to 0 s, duration to 10 s (1–30 s allowed).
+    - Output is H.264 (veryfast, quality setting 23) with AAC audio, as MP4,
+      with square pixels.
+    - Output files are capped at 200 MB and ffmpeg is stopped after 90 s. The
+      API waits up to 120 s for the worker, so the worker always answers first.
+  - Client and router: resize_video() and the name checks are in
+    services/ffmpeg_client.py. The new router app/routers/video.py has GET 
+    /video/list and POST /video/resolution, which also accepts presets
+    360p/480p/720p/1080p. The MP4 is returned as a download and deleted from
+    /data afterwards. If the worker fails, the client gets a generic 502 "Video
+    processing failed" with no details.
+  - Tests:
+    - API tests in tests/test_endpoints.py, with the client mocked: success,
+      presets, invalid sizes, unknown video, path tricks, symlinks, worker
+      failure.
+    - Worker tests in a new file, tests/test_video_worker.py: checks on the
+      ffmpeg command it builds, rejected inputs, and one test with real ffmpeg
+      on a 1-second testsrc clip.
+
+  Live check on Big Buck Bunny
+  - GET /video/list returned big_buck_bunny_720p_h264.mov.
+  - At 640x360 for 10 s it took 0.98 s end to end and produced 579,892 bytes.
+  - ffprobe in the worker container: H.264 640x360 with square pixels, AAC
+    audio, 10.000 s.
+  - /data was empty afterwards, so the temp file was deleted.
+  - The output is saved as videos/bbb_640x360.mp4 for you to watch.
+  - The first run also copied a timecode track from the .mov into the MP4. I
+    removed it with -write_tmcd 0 and checked again.
+
+  Things to know
+  - Real-ffmpeg test: it is skipped in the normal suite because the API
+    container has no ffmpeg. I ran it once in a throwaway ffmpeg container where
+    I installed pytest with apt; that changes nothing in the image. All 25
+    worker tests passed there, and the exact command is in PROMPTS.md.
+  - AI_CONTEXT.md: I updated it as well, because it still said the /videos mount
+    didn't exist. It now lists the new endpoints and limits.
+  - Docs: PROMPTS.md has your prompt and the verification steps; "Agent log" and
+    "Manual fixes" are left for you. The README has an Endpoints section with
+    curl.exe examples, and the status table marks Exercise 2 as done.
+
+  Proposed commit, covering the 11 files in git status (the video file is
+  gitignored):
+
+  feat(s2-ex2): POST /video/resolution + video mounts
+
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+  Shall I commit?
+
+✻ Cogitated for 6m 47s · done 1:10 AM
+
+❯ OK, commit                                                                    
+
+  Ran 1 shell command (ctrl+o to expand)
+● The commit is in as 591d16f feat(s2-ex2): POST /video/resolution + video 
+  mounts, with the 11 files and nothing left over. videos/bbb_640x360.mp4 stayed
+  out because it's gitignored. Nothing has been pushed.
+
+  Your "OK, commit" message isn't in PROMPTS.md yet, because I didn't want to
+  add it after the commit without asking. In Exercise 1 you logged your commit
+  OK. Do you want me to add it to Exercise 2 now and leave it uncommitted for
+  the next commit?
+
+✻ Brewed for 6s · done 1:13 AM

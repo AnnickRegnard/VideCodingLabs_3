@@ -95,6 +95,8 @@ Time budget: this should take a few minutes. If any single command would take mo
 
 **Agent log:**
 
+- [Full Claude Code conversation for exercise 2](docs/agent_logs/ex02_resolution_log.txt)
+
 **Verification:**
 
 - Targeted tests in the API container: `pytest tests/test_video_worker.py tests/test_endpoints.py -k "video or root"` → 64 passed, 1 skipped (the real-ffmpeg test; the API image has no ffmpeg).
@@ -104,8 +106,6 @@ Time budget: this should take a few minutes. If any single command would take mo
 - `ffprobe` in the worker container: h264 640x360 SAR 1:1 + aac, duration 10.000 s. `/data` empty afterwards (temp file deleted).
 - The first live run also had a `data` stream (timecode track copied from the `.mov`); fixed with `-write_tmcd 0` and re-checked.
 - Error cases live: `video=../etc/passwd.mp4` → 400 `Invalid video name`; `video=nope.mov` → 404 `Video not found`.
-
-**Manual fixes:**
 
 ## Exercise 3
 
