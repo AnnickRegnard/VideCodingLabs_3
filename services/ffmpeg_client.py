@@ -435,6 +435,33 @@ class FFmpegClient:
             raise RuntimeError(f"FFmpeg /video/probe failed: HTTP {response.status_code}")
         return probe
 
+    def get_video_tracks(self, video: str) -> Dict[str, Any]:
+        """Get track information for a source video through the worker's /video/tracks (S2 Ex 6).
+
+        Returns {"track_count": int, "tracks": [{"index": int, "type": str, "codec": str}, ...]}.
+        Nothing is written to the shared data dir.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        try:
+            response = requests.post(f"{self.base_url}/video/tracks",
+                                     json={"input_video": video},
+                                     timeout=self.PROBE_HTTP_TIMEOUT_S)
+            result = response.json()
+        except (requests.RequestException, ValueError) as e:
+            raise RuntimeError(f"FFmpeg worker /video/tracks unreachable: {e}") from e
+        if not isinstance(result, dict) or response.status_code != 200 \
+                or not result.get("success"):
+            raise RuntimeError(f"FFmpeg /video/tracks failed: HTTP {response.status_code}")
+        track_count = result.get("track_count")
+        tracks = result.get("tracks")
+        if not isinstance(track_count, int) or not isinstance(tracks, list):
+            raise RuntimeError("FFmpeg /video/tracks returned invalid data")
+        return {"track_count": track_count, "tracks": tracks}
+
     # The worker only offers fixed operations (Ex 10, A): the client sends
     # file names and numbers, never ffmpeg arguments.
     J2K_LEVEL_MAX = 100_000   # must match J2K_LEVEL_MAX in ffmpeg_worker.py

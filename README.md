@@ -137,6 +137,33 @@ stream|index=2|codec_name=mp3|codec_type=audio|channels=2|bit_rate=96000|disposi
 stream|index=3|codec_name=ac3|codec_type=audio|channels=6|bit_rate=384000|disposition:default=0|tag:handler_name=AC3|side_data|
 ```
 
+### `GET /video/tracks` (Exercise 6)
+
+Returns the track/stream information of a source video. Query param: `video` (plain file name from `/video/list`; 400 for paths, 404 if missing).
+
+- **filename**: the input file name
+- **track_count**: total number of streams/tracks
+- **tracks**: list of objects with `index` (stream index), `type` (codec_type: video, audio, subtitle, data, etc.), `codec` (codec name)
+
+```powershell
+curl.exe "http://127.0.0.1:8000/video/tracks?video=bbb_20s.mp4"
+```
+
+Response on `bbb_20s.mp4` (full: [docs/ex06_tracks_response.json](docs/ex06_tracks_response.json)):
+
+```json
+{
+  "filename": "bbb_20s.mp4",
+  "track_count": 4,
+  "tracks": [
+    {"index": 0, "type": "video", "codec": "h264"},
+    {"index": 1, "type": "audio", "codec": "aac"},
+    {"index": 2, "type": "audio", "codec": "mp3"},
+    {"index": 3, "type": "audio", "codec": "ac3"}
+  ]
+}
+```
+
 ## Exercise status
 
 | Exercise | Topic | Endpoint(s) | Status |
@@ -146,7 +173,7 @@ stream|index=3|codec_name=ac3|codec_type=audio|channels=6|bit_rate=384000|dispos
 | 3 | Chroma subsampling 4:4:4 / 4:2:2 / 4:2:0, [size comparison](docs/ex03_chroma_comparison.md) | `POST /video/chroma`, `POST /video/chroma/compare` | ✅ Done |
 | 4 | Video info with ffprobe (codec, profile/level, bitrate, fps, pix_fmt…), [example response](docs/ex04_video_info_example.json) | `GET /video/info` | ✅ Done |
 | 5 | BBB container: 20 s cut + AAC mono / MP3 stereo / AC3 tracks in one MP4, [ffprobe output](docs/ex05_ffprobe_output.txt) | `POST /video/bbb-container` | ✅ Done |
-| 6 | | | ⬜ To do |
+| 6 | Track counter: list all streams with index, type, codec, [response](docs/ex06_tracks_response.json) | `GET /video/tracks` | ✅ Done |
 | 7 | | | ⬜ To do |
 | 8 | | | ⬜ To do |
 | 9 | | | ⬜ To do |

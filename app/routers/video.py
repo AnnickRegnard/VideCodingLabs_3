@@ -21,7 +21,7 @@ from starlette.background import BackgroundTask
 from app.errors import public_error
 from app.limits import image_job
 from app.schemas import (ChromaCompareResponse, ChromaModeResult, VideoInfoResponse,
-                         VideoListResponse)
+                         VideoListResponse, VideoTracksResponse)
 from services.ffmpeg_client import get_ffmpeg_client, list_videos, resolve_video
 from services.video_info import summarize_probe
 
@@ -273,6 +273,28 @@ def video_info(
     except Exception as e:
         raise public_error(502, "Video probe failed", e)
     return VideoInfoResponse(file=source.name, **summarize_probe(probe))
+
+
+# ============================================================
+# S2 Ex 6: track counter
+# ============================================================
+
+@router.get("/tracks", response_model=VideoTracksResponse)
+def video_tracks(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+) -> VideoTracksResponse:
+    """Track information of a source video.
+
+    Returns the total number of streams and a list of tracks with their
+    index, type (video, audio, subtitle, data, etc.), and codec name.
+    """
+    source = _source_video(video)
+    try:
+        tracks_data = get_ffmpeg_client().get_video_tracks(source.name)
+    except Exception as e:
+        raise public_error(502, "Video tracks failed", e)
+    return VideoTracksResponse(filename=source.name, **tracks_data)
 
 
 # ============================================================

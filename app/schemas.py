@@ -188,3 +188,17 @@ class BattleResponse(BaseModel):
     jpeg: BattleCompressionResult = Field(..., description="JPEG compression result")
     jpeg2000: BattleCompressionResult = Field(..., description="JPEG2000 compression result")
     winner: str = Field(..., description="Winner: 'jpeg' or 'jpeg2000' (based on SSIM)")
+
+
+class TrackInfo(BaseModel):
+    """One track/stream in GET /video/tracks (S2 Ex 6)."""
+    index: int = Field(..., description="Stream index in the file")
+    type: str = Field(..., description="Codec type: 'video', 'audio', 'subtitle', 'data', etc.")
+    codec: str = Field(..., description="Codec name, e.g. h264, aac, mp3, ac3")
+
+
+class VideoTracksResponse(BaseModel):
+    """Response for GET /video/tracks (S2 Ex 6)."""
+    filename: str = Field(..., description="Source video file name")
+    track_count: int = Field(..., description="Total number of streams/tracks")
+    tracks: List[TrackInfo] = Field(..., description="List of tracks with index, type, codec")

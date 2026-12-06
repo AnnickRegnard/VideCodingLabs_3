@@ -436,6 +436,111 @@ def test_video_probe_real_ffprobe(tmp_path, monkeypatch):
 
 
 # ============================================================
+# /video/tracks (S2 Ex 6)
+# ============================================================
+
+FAKE_TRACKS_STDOUT = json.dumps({
+    "streams": [
+        {"index": 0, "codec_type": "video", "codec_name": "h264"},
+        {"index": 1, "codec_type": "audio", "codec_name": "aac"},
+        {"index": 2, "codec_type": "audio", "codec_name": "mp3"},
+        {"index": 3, "codec_type": "audio", "codec_name": "ac3"},
+    ]
+})
+
+FAKE_TRACKS_EMPTY_STDOUT = json.dumps({"streams": []})
+
+
+def _tracks(base, **overrides):
+    payload = {"input_video": "clip.mov", **overrides}
+    payload = {k: v for k, v in payload.items() if v is not None}
+    return requests.post(f"{base}/video/tracks", json=payload, timeout=5)
+
+
+def test_video_tracks_fixed_command(chroma_worker):
+    """Fixed ffprobe command, short timeout; returns track_count and list of tracks."""
+    base, fake, videos_dir, _ = chroma_worker
+    fake.probe_stdout = FAKE_TRACKS_STDOUT
+    r = _tracks(base)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is True
+    assert body["track_count"] == 4
+    assert body["tracks"] == [
+        {"index": 0, "type": "video", "codec": "h264"},
+        {"index": 1, "type": "audio", "codec": "aac"},
+        {"index": 2, "type": "audio", "codec": "mp3"},
+        {"index": 3, "type": "audio", "codec": "ac3"},
+    ]
+    (cmd,) = fake.commands
+    assert cmd == ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+                   "-print_format", "json", "-show_streams",
+                   str((videos_dir / "clip.mov").resolve())]
+    assert fake.kwargs[0]["timeout"] == ffmpeg_worker.VIDEO_PROBE_TIMEOUT_S
+
+
+@pytest.mark.parametrize("overrides", [
+    {"input_video": None}, {"input_video": "../outside.mp4"},
+    {"input_video": "/etc/passwd"}, {"input_video": "clip.txt"},
+    {"input_video": ["clip.mov"]}, {"input_video": "-show_data.mov/x"},
+])
+def test_video_tracks_rejects_bad_input(chroma_worker, overrides):
+    """Invalid names are a 400 and ffprobe never runs."""
+    base, fake, _, _ = chroma_worker
+    assert _tracks(base, **overrides).status_code == 400
+    assert fake.commands == []
+
+
+def test_video_tracks_missing_input(chroma_worker):
+    """A valid name that does not exist: 404 without echoing paths."""
+    base, fake, _, _ = chroma_worker
+    r = _tracks(base, input_video="missing.mov")
+    assert r.status_code == 404 and "/" not in r.json()["error"]
+    assert fake.commands == []
+
+
+@pytest.mark.parametrize("stdout", ["", "not json", "[1, 2]", "null",
+                                    json.dumps({"streams": "x"})])
+def test_video_tracks_bad_output_is_generic_failure(chroma_worker, stdout):
+    """Unusable ffprobe output: generic failure, nothing of it echoed."""
+    base, fake, _, _ = chroma_worker
+    fake.probe_stdout = stdout
+    assert _tracks(base).json() == {"success": False, "error": "FFmpeg operation failed"}
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+                    reason="ffmpeg is only installed in the ffmpeg image")
+def test_video_tracks_real_ffprobe(tmp_path, monkeypatch):
+    """1-second 320x240 25 fps testsrc + tone -> /video/tracks -> 2 tracks (1 video, 1 audio)."""
+    server, base, videos_dir, _ = _start_worker(tmp_path, monkeypatch)
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error",
+             "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240:rate=25",
+             "-f", "lavfi", "-i", "sine=frequency=440:duration=1:sample_rate=44100",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-shortest", str(videos_dir / "testsrc.mp4")],
+            check=True, timeout=30)
+        r = _tracks(base, input_video="testsrc.mp4")
+        assert r.status_code == 200 and r.json()["success"]
+        assert str(tmp_path) not in r.text            # no path leaked
+        body = r.json()
+        assert body["track_count"] == 2
+        assert len(body["tracks"]) == 2
+        # First track is video
+        assert body["tracks"][0]["index"] == 0
+        assert body["tracks"][0]["type"] == "video"
+        assert body["tracks"][0]["codec"] == "h264"
+        # Second track is audio
+        assert body["tracks"][1]["index"] == 1
+        assert body["tracks"][1]["type"] == "audio"
+        assert body["tracks"][1]["codec"] == "aac"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# ============================================================
 # /video/bbb-container (S2 Ex 5)
 # ============================================================
 

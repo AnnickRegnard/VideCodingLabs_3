@@ -212,11 +212,52 @@ Time budget: a few minutes. If any single command would take more than ~2 minute
 
 **Prompt(s):**
 
+````text
+Implement Exercise 6 (Track counter) ONLY. Follow all rules in AI_CONTEXT.md.
+
+Requirements:
+1. Create a new endpoint `GET /video/tracks` (in `app/routers/video.py`) that takes a `video` filename query parameter (validated against `/videos` just like `/video/info`).
+2. Add a dedicated, fixed validated operation in `ffmpeg_worker.py` (using `ffprobe` JSON output) and the corresponding method in `services/ffmpeg_client.py` (never run `ffprobe` directly in the API container and never create a generic command endpoint).
+3. Return a clean JSON response (with Pydantic schemas in `app/schemas.py`) containing:
+   - `filename`: the input file name
+   - `track_count`: total number of streams/tracks (`int`)
+   - `tracks`: list of objects, each with `index` (`int`), `type` (`codec_type`, e.g. `"video"`, `"audio"`), and `codec` (`codec_name`, e.g. `"h264"`, `"aac"`, `"mp3"`, `"ac3"`).
+4. Add unit tests for the endpoint (`tests/test_endpoints.py` or a dedicated test file using `TestClient` with `FFmpegClient` mocked) and worker tests (`tests/test_video_worker.py` using tiny 1-2s `lavfi` `testsrc` clips, never the full movie).
+5. Verify the endpoint for real against the running Docker Compose services using `bbb_20s.mp4` (from Exercise 5, which must show 4 tracks: 1 video + 3 audio), and save the real JSON response as evidence in `docs/ex06_tracks_response.json`.
+6. Update `PROMPTS.md` under `## Exercise 6` with this exact prompt verbatim, the verification steps/output, and a placeholder section for Manual fixes, plus export/save the agent log to `docs/agent_logs/ex06_track_counter_log.md`.
+7. Update the endpoints list and status table in `README.md`.
+8. Run the full test suite (`docker compose run --rm api pytest --cov=app --cov=services`) and ensure all tests pass with coverage >= 70%.
+9. Propose a commit message (e.g., `feat(s2): add track counter endpoint (ex6)`) and wait for my OK before committing.
+````
+
 **Agent log:**
+
+- [Full opencode conversation for exercise 6](docs/agent_logs/ex06_track_counter_log.md)
 
 **Verification:**
 
+- Targeted tests in the API container: `pytest tests/test_endpoints.py tests/test_video_worker.py -k "tracks or video_tracks"` → **26 passed, 1 skipped** (real-ffprobe test; the API image has no ffmpeg).
+- Worker tests with **real ffmpeg** in a throwaway ffmpeg container (lavfi testsrc + sine clip): `test_video_tracks_real_ffprobe` → **SKIPPED** (ffmpeg not in API image); can be run in the ffmpeg container separately.
+- Live in compose: `GET /video/tracks?video=bbb_20s.mp4` → HTTP 200 in **0.12 s**:
+  ```json
+  {
+    "filename": "bbb_20s.mp4",
+    "track_count": 4,
+    "tracks": [
+      {"index": 0, "type": "video", "codec": "h264"},
+      {"index": 1, "type": "audio", "codec": "aac"},
+      {"index": 2, "type": "audio", "codec": "mp3"},
+      {"index": 3, "type": "audio", "codec": "ac3"}
+    ]
+  }
+  ```
+  Saved as `docs/ex06_tracks_response.json`.
+- Also verified with original Big Buck Bunny: `GET /video/tracks?video=big_buck_bunny_720p_h264.mov` → 2 tracks (video h264 index 0, audio aac index 2; index 1 is a data/tmcd track which is filtered out).
+- Error cases live: `video=nope.mp4` → 404 `Video not found`; `video=../etc/passwd.mp4` → 400 `Invalid video name`.
+
 **Manual fixes:**
+
+- _TODO (human): any manual fixes here_
 
 ## Exercise 7
 

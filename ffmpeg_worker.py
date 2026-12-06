@@ -256,6 +256,8 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._handle_video_chroma(data)
         elif path == "/video/probe":
             self._handle_video_probe(data)
+        elif path == "/video/tracks":
+            self._handle_video_tracks(data)
         elif path == "/video/bbb-container":
             self._handle_video_bbb_container(data)
         else:
@@ -593,6 +595,47 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             return
         fmt.pop("filename", None)   # never send container paths back (Ex 10, H)
         self._send_json({"success": True, "probe": {"format": fmt, "streams": streams}})
+
+    def _handle_video_tracks(self, data):
+        """Return track information for a source video (S2 Ex 6).
+
+        Input: {"input_video": name} (a plain name in VIDEOS_DIR, same rules
+        as /video/probe). Runs ffprobe -show_streams and returns a clean
+        JSON with track_count and a list of tracks with index, type, codec.
+        """
+        input_path = safe_video_path(data.get("input_video"))
+        if input_path is None:
+            self._send_error(400, "input_video must be a plain video file name")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+        cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
+               "-print_format", "json", "-show_streams", input_path]
+        result = self._run_ffmpeg(cmd, timeout=VIDEO_PROBE_TIMEOUT_S)
+        if not result.get("success"):
+            self._send_result(result)
+            return
+        try:
+            probe = json.loads(result.get("stdout") or "")
+            streams = probe.get("streams", [])
+            if not isinstance(streams, list):
+                raise ValueError("unexpected ffprobe JSON layout")
+        except (ValueError, AttributeError):
+            logger.warning("ffprobe output not recognised: %r",
+                           (result.get("stdout") or "")[:200])
+            self._send_result({"success": False, "error": "ffprobe output not recognised"})
+            return
+        tracks = []
+        for s in streams:
+            if not isinstance(s, dict):
+                continue
+            index = s.get("index")
+            codec_type = s.get("codec_type")
+            codec_name = s.get("codec_name")
+            if isinstance(index, int) and isinstance(codec_type, str) and isinstance(codec_name, str):
+                tracks.append({"index": index, "type": codec_type, "codec": codec_name})
+        self._send_json({"success": True, "track_count": len(tracks), "tracks": tracks})
 
     def _handle_video_bbb_container(self, data):
         """Cut 20 s of a source video and package video + 3 audio tracks (S2 Ex 5).

@@ -1,0 +1,26 @@
+{
+  "filename": "bbb_20s.mp4",
+  "track_count": 4,
+  "tracks": [
+    {
+      "index": 0,
+      "type": "video",
+      "codec": "h264"
+    },
+    {
+      "index": 1,
+      "type": "audio",
+      "codec": "aac"
+    },
+    {
+      "index": 2,
+      "type": "audio",
+      "codec": "mp3"
+    },
+    {
+      "index": 3,
+      "type": "audio",
+      "codec": "ac3"
+    }
+  ]
+}

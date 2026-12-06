@@ -1057,6 +1057,130 @@ def test_ffmpeg_client_probe_video_calls_worker(tmp_path, status, body, ok):
 
 
 # ============================================================
+# S2 Ex 6: GET /video/tracks
+# ============================================================
+
+TRACKS_PROBE = {
+    "success": True,
+    "track_count": 4,
+    "tracks": [
+        {"index": 0, "type": "video", "codec": "h264"},
+        {"index": 1, "type": "audio", "codec": "aac"},
+        {"index": 2, "type": "audio", "codec": "mp3"},
+        {"index": 3, "type": "audio", "codec": "ac3"},
+    ],
+}
+
+TRACKS_PROBE_EMPTY = {"success": True, "track_count": 0, "tracks": []}
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_tracks_success(mock_get_client, videos):
+    """Track counter returns track_count and list of tracks with index, type, codec."""
+    mock_get_client.return_value.get_video_tracks.return_value = {
+        "track_count": 4,
+        "tracks": [
+            {"index": 0, "type": "video", "codec": "h264"},
+            {"index": 1, "type": "audio", "codec": "aac"},
+            {"index": 2, "type": "audio", "codec": "mp3"},
+            {"index": 3, "type": "audio", "codec": "ac3"},
+        ],
+    }
+    response = client.get("/video/tracks", params={"video": "clip.mp4"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["filename"] == "clip.mp4"
+    assert body["track_count"] == 4
+    assert len(body["tracks"]) == 4
+    assert body["tracks"][0] == {"index": 0, "type": "video", "codec": "h264"}
+    assert body["tracks"][1] == {"index": 1, "type": "audio", "codec": "aac"}
+    assert body["tracks"][2] == {"index": 2, "type": "audio", "codec": "mp3"}
+    assert body["tracks"][3] == {"index": 3, "type": "audio", "codec": "ac3"}
+    mock_get_client.return_value.get_video_tracks.assert_called_once_with("clip.mp4")
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_tracks_empty(mock_get_client, videos):
+    """Video with no tracks: track_count=0, tracks=[]."""
+    mock_get_client.return_value.get_video_tracks.return_value = {
+        "track_count": 0,
+        "tracks": [],
+    }
+    response = client.get("/video/tracks", params={"video": "clip.mp4"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["track_count"] == 0
+    assert body["tracks"] == []
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_tracks_unknown_and_invalid_video(mock_get_client, videos):
+    """Unknown video: 404; path tricks: 400; missing param: 422; worker not called."""
+    response = client.get("/video/tracks", params={"video": "missing.mp4"})
+    assert response.status_code == 404 and response.json() == {"detail": "Video not found"}
+    for bad in ("../secret.mp4", "notes.txt"):
+        response = client.get("/video/tracks", params={"video": bad})
+        assert response.status_code == 400
+    assert client.get("/video/tracks").status_code == 422
+    mock_get_client.return_value.get_video_tracks.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_tracks_worker_failure_is_generic(mock_get_client, videos):
+    """Worker failure: 502 with a fixed message, no internal details."""
+    mock_get_client.return_value.get_video_tracks.side_effect = RuntimeError(
+        "FFmpeg /video/tracks failed: HTTP 500 /videos/clip.mp4")
+    response = client.get("/video/tracks", params={"video": "clip.mp4"})
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Video tracks failed"}
+
+
+def test_ffmpeg_client_get_video_tracks_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).get_video_tracks("clip.mp4")
+
+
+@pytest.mark.parametrize("status,body,ok", [
+    (200, {"success": True, "track_count": 2, "tracks": [{"index": 0, "type": "video", "codec": "h264"},
+                                                           {"index": 1, "type": "audio", "codec": "aac"}]}, True),
+    (200, {"success": True}, False),                   # missing fields
+    (200, {"success": True, "track_count": "x", "tracks": []}, False),  # track_count not int
+    (200, {"success": True, "track_count": 1, "tracks": "not a list"}, False),
+    (200, {"success": False, "track_count": 2, "tracks": []}, False),
+    (404, {"success": False, "error": "Input video not found"}, False),
+    (200, ["not", "a", "dict"], False),
+    (200, ValueError("no JSON"), False),
+])
+def test_ffmpeg_client_get_video_tracks_calls_worker(tmp_path, status, body, ok):
+    """The client sends only the video name; anything but the expected structure raises."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/tracks"
+        assert json == {"input_video": "clip.mp4"}
+        response = MagicMock(status_code=status)
+        if isinstance(body, Exception):
+            response.json.side_effect = body
+        else:
+            response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if ok:
+            result = fc.get_video_tracks("clip.mp4")
+            assert result["track_count"] == 2
+            assert len(result["tracks"]) == 2
+        else:
+            with pytest.raises(RuntimeError):
+                fc.get_video_tracks("clip.mp4")
+    assert list(tmp_path.iterdir()) == []      # nothing written to the shared dir
+
+
+# ============================================================
 # S2 Ex 5: POST /video/bbb-container
 # ============================================================
 
