@@ -61,9 +61,7 @@ Run the full test suite once. Then propose two commits: "feat(api): GET /version
 - With-context run: targeted tests (13 passed), then `docker compose run --rm api pytest --cov=app --cov=services`: 205 passed, coverage 87 %.
 - Live check after `docker compose up -d`: `GET /version` → `{"api_version":"1.0.0","ffmpeg_version":"5.1.9-0+deb12u1"}`, same as `ffmpeg -version` in the worker container; `POST /version` → 405; with the ffmpeg container stopped → 503 `{"detail":"FFmpeg service not available"}`.
 
-**Manual fixes:**
-
-### Manual fixes / how I verified it
+**Manual fixes / how I verified it:**
 
 - **No code was fixed by hand.** I reviewed AI_CONTEXT.md before approving the commit and did not need to change it.
 - **Fair comparison:** I ran the exact same task prompt twice, each time after `/clear`, so the only difference was the context file. Before the "without context" run there was no CLAUDE.md in the repo or in my user folder (`$HOME\.claude\CLAUDE.md` does not exist). The only CLAUDE.md now is the one in the repo root, which imports AI_CONTEXT.md.
@@ -135,8 +133,6 @@ Time budget: a few minutes. If any single command would take more than ~2 minute
 - Live in compose: `POST /video/chroma/compare?video=big_buck_bunny_720p_h264.mov&duration=10` → HTTP 200 in **6.7 s** (encodes 2.57 / 2.16 / 1.76 s). Results in [docs/ex03_chroma_comparison.md](docs/ex03_chroma_comparison.md).
 - The three outputs were downloaded with `POST /video/chroma` to `videos/bbb_chroma_444.mp4`, `_422.mp4`, `_420.mp4` (same byte sizes as the compare run); `ffprobe` in the worker: yuv444p High 4:4:4 Predictive, yuv422p High 4:2:2, yuv420p High, video stream only. `/data` empty afterwards.
 
-**Manual fixes:**
-
 ## Exercise 4
 
 **Prompt(s):**
@@ -169,8 +165,6 @@ Time budget: a few minutes. If any single command would take more than ~2 minute
 - Live in compose: `GET /video/info?video=big_buck_bunny_720p_h264.mov` → HTTP 200 in **0.15 s** (ffprobe 56 ms in the worker log). Saved as [docs/ex04_video_info_example.json](docs/ex04_video_info_example.json).
 - Compared with a manual `ffprobe -v error -print_format json -show_format -show_streams` in the worker container ([docs/ex04_ffprobe_raw.json](docs/ex04_ffprobe_raw.json)): codec h264 / profile Main / level 31 → "3.1" ✔, avg_frame_rate 24/1 → 24.0 ✔, video bit_rate 5146764 → 5146.8 kbit/s ✔, nb_frames 14315 ✔, format bit_rate 5589645 → 5589.6 kbit/s ✔, 3 streams (video, tmcd data, audio) ✔, audio aac LC 6 ch "5.1" 48000 Hz ✔.
 - Error cases live: `video=nope.mov` → 404 `Video not found`; `video=../etc/passwd.mp4` → 400 `Invalid video name`. `/data` empty (probe writes no file).
-
-**Manual fixes:**
 
 ## Exercise 5
 
