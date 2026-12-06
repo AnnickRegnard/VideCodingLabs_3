@@ -538,6 +538,118 @@ class FFmpegClient:
             self._cleanup(output_filename)
             raise
 
+    def get_video_gop(self, video: str, start: int = 0, duration: int = 3) -> Dict[str, Any]:
+        """Inspect GOP structure of a source video through the worker's /video/gop (S2 Ex 9).
+
+        Returns {"total_frames": int, "counts": {"I": int, "P": int, "B": int},
+        "gop_pattern_sample": str, "frames": [{"index": int, "pict_type": str, "size_bytes": int}, ...]}.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        try:
+            response = requests.post(f"{self.base_url}/video/gop",
+                                     json={"input_video": video, "start": start, "duration": duration},
+                                     timeout=self.PROBE_HTTP_TIMEOUT_S)
+            result = response.json()
+        except (requests.RequestException, ValueError) as e:
+            raise RuntimeError(f"FFmpeg worker /video/gop unreachable: {e}") from e
+        if not isinstance(result, dict) or response.status_code != 200 \
+                or not result.get("success"):
+            raise RuntimeError(f"FFmpeg /video/gop failed: HTTP {response.status_code}")
+        total_frames = result.get("total_frames")
+        counts = result.get("counts")
+        gop_pattern_sample = result.get("gop_pattern_sample")
+        frames = result.get("frames")
+        if not isinstance(total_frames, int) or not isinstance(counts, dict) \
+                or not isinstance(gop_pattern_sample, str) or not isinstance(frames, list):
+            raise RuntimeError("FFmpeg /video/gop returned invalid data")
+        return {
+            "total_frames": total_frames,
+            "counts": counts,
+            "gop_pattern_sample": gop_pattern_sample,
+            "frames": frames,
+        }
+
+    def gop_encode_video(self, video: str, g: int, bf: int,
+                         start: int = 0, duration: int = 3) -> Tuple[Path, Dict[str, Any]]:
+        """Encode a video segment with specific GOP parameters (S2 Ex 9).
+
+        Calls the worker's fixed /video/gop-encode operation.
+        Returns (output_path, result_dict) where result_dict contains:
+        total_frames, counts, gop_pattern_sample, avg_size_I/P/B,
+        total_size_bytes, frames.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        output_filename = f"video_gop_{uuid.uuid4().hex}.mp4"
+        output_path = self.shared_data_dir / output_filename
+        try:
+            response = requests.post(
+                f"{self.base_url}/video/gop-encode",
+                json={"input_video": video, "output_file": output_filename,
+                      "start": start, "duration": duration, "g": g, "bf": bf},
+                timeout=self.VIDEO_HTTP_TIMEOUT_S,
+            )
+            try:
+                result = response.json()
+            except ValueError:
+                result = {}
+            if not isinstance(result, dict) or response.status_code != 200 \
+                    or not result.get("success"):
+                raise RuntimeError(f"FFmpeg /video/gop-encode failed: HTTP "
+                                   f"{response.status_code} {result.get('error') if isinstance(result, dict) else ''}")
+            if not output_path.is_file() or output_path.stat().st_size == 0:
+                raise RuntimeError("FFmpeg /video/gop-encode produced no output")
+            return output_path, {
+                "total_frames": result.get("total_frames"),
+                "counts": result.get("counts"),
+                "gop_pattern_sample": result.get("gop_pattern_sample"),
+                "avg_size_I": result.get("avg_size_I"),
+                "avg_size_P": result.get("avg_size_P"),
+                "avg_size_B": result.get("avg_size_B"),
+                "total_size_bytes": result.get("total_size_bytes"),
+                "frames": result.get("frames"),
+            }
+        except requests.RequestException as e:
+            self._cleanup(output_filename)
+            raise RuntimeError(f"FFmpeg worker /video/gop-encode unreachable: {e}") from e
+        except Exception:
+            self._cleanup(output_filename)
+            raise
+
+    def get_video_audio_tracks(self, video: str) -> Dict[str, Any]:
+        """Get audio track information for a source video through the worker's /video/audio-tracks (S2 Ex 10).
+
+        Returns {"audio_track_count": int, "audio_tracks": [{"index": int, "codec": str, 
+        "sample_rate_hz": int, "channels": int, "channel_layout": str, "bit_rate_kbps": float}, ...]}.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        try:
+            response = requests.post(f"{self.base_url}/video/audio-tracks",
+                                     json={"input_video": video},
+                                     timeout=self.PROBE_HTTP_TIMEOUT_S)
+            result = response.json()
+        except (requests.RequestException, ValueError) as e:
+            raise RuntimeError(f"FFmpeg worker /video/audio-tracks unreachable: {e}") from e
+        if not isinstance(result, dict) or response.status_code != 200 \
+                or not result.get("success"):
+            raise RuntimeError(f"FFmpeg /video/audio-tracks failed: HTTP {response.status_code}")
+        audio_track_count = result.get("audio_track_count")
+        audio_tracks = result.get("audio_tracks")
+        if not isinstance(audio_track_count, int) or not isinstance(audio_tracks, list):
+            raise RuntimeError("FFmpeg /video/audio-tracks returned invalid data")
+        return {"audio_track_count": audio_track_count, "audio_tracks": audio_tracks}
+
     # The worker only offers fixed operations (Ex 10, A): the client sends
     # file names and numbers, never ffmpeg arguments.
     J2K_LEVEL_MAX = 100_000   # must match J2K_LEVEL_MAX in ffmpeg_worker.py

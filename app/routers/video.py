@@ -10,6 +10,7 @@ POST /video/bbb-container  20 s cut + AAC mono / MP3 stereo / AC3 tracks in one 
 Source videos are referenced by plain file name only and resolved inside
 /videos (mounted read-only). FFmpeg runs only in the worker.
 """
+import json
 from enum import Enum
 from pathlib import Path
 from typing import Optional
@@ -22,7 +23,8 @@ from app.errors import public_error
 from app.limits import image_job
 from app.schemas import (ChromaCompareResponse, ChromaModeResult, VideoInfoResponse,
                          VideoListResponse, VideoTracksResponse, MotionVectorsResponse,
-                         YUVHistogramResponse)
+                         YUVHistogramResponse, GOPInfoResponse, GOPCompareParams,
+                         GOPCompareResult, GOPCompareResponse, AudioTracksResponse)
 from services.ffmpeg_client import get_ffmpeg_client, list_videos, resolve_video
 from services.video_info import summarize_probe
 
@@ -382,6 +384,138 @@ def video_yuv_histogram(
         filename=f"{source.stem}_yuv_hist_{start}s_{duration}s.mp4",
         background=BackgroundTask(_remove_file, output_path),
     )
+
+
+# ============================================================
+# S2 Ex 9: GOP explorer
+# ============================================================
+
+# Max duration for GOP analysis (keep it fast)
+GOP_DURATION_MAX_S = 10
+
+
+@router.get("/gop", response_model=GOPInfoResponse)
+def video_gop(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+    start: int = Query(0, ge=0, le=START_MAX_S, description="Start time in seconds"),
+    duration: int = Query(3, ge=1, le=GOP_DURATION_MAX_S,
+                          description="Segment length in seconds (max 10)"),
+) -> GOPInfoResponse:
+    """Inspect GOP structure of a source video using ffprobe.
+
+    Returns frame type breakdown (I/P/B counts), a pattern preview, and
+    per-frame details (index, pict_type, size_bytes) for the segment.
+    """
+    source = _source_video(video)
+    try:
+        gop_data = get_ffmpeg_client().get_video_gop(source.name, start, duration)
+    except Exception as e:
+        raise public_error(502, "Video GOP analysis failed", e)
+    return GOPInfoResponse(filename=source.name, **gop_data)
+
+
+@router.post("/gop-compare", response_model=GOPCompareResponse)
+@image_job
+def video_gop_compare(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+    start: int = Query(0, ge=0, le=START_MAX_S, description="Start time in seconds"),
+    duration: int = Query(3, ge=1, le=GOP_DURATION_MAX_S,
+                          description="Segment length in seconds (max 10)"),
+    combinations: str = Query(..., description="JSON list of [{\"g\": int, \"bf\": int, \"label\": str?}]"),
+) -> GOPCompareResponse:
+    """Encode the same segment with multiple GOP parameter combinations and compare.
+
+    Input: `combinations` is a JSON array of objects with `g` (GOP size, 1-300),
+    `bf` (max B-frames, 0-16), and optional `label`. For each combination,
+    the segment is encoded with libx264 using those parameters, then analyzed
+    for frame type counts, pattern, average frame sizes, and total size.
+    """
+    source = _source_video(video)
+    try:
+        combos = json.loads(combinations)
+    except json.JSONDecodeError:
+        raise HTTPException(400, "combinations must be valid JSON array")
+
+    if not isinstance(combos, list) or len(combos) == 0:
+        raise HTTPException(400, "combinations must be a non-empty array")
+
+    # Validate each combination
+    for combo in combos:
+        if not isinstance(combo, dict) or "g" not in combo or "bf" not in combo:
+            raise HTTPException(400, "each combination must have 'g' and 'bf'")
+        g = combo.get("g")
+        bf = combo.get("bf")
+        if not isinstance(g, int) or not (1 <= g <= 300):
+            raise HTTPException(400, "g must be integer 1-300")
+        if not isinstance(bf, int) or not (0 <= bf <= 16):
+            raise HTTPException(400, "bf must be integer 0-16")
+
+    client = get_ffmpeg_client()
+    results = []
+
+    for combo in combos:
+        g = combo["g"]
+        bf = combo["bf"]
+        label = combo.get("label")
+        try:
+            output_path, gop_result = client.gop_encode_video(source.name, g, bf, start, duration)
+        except Exception as e:
+            raise public_error(502, f"Video GOP encode failed for g={g}, bf={bf}", e)
+        finally:
+            # The client returns the path but we don't need to keep the file for comparison
+            # It will be cleaned up by the client's _cleanup on error, but on success
+            # we should remove it since we only need the analysis data
+            if 'output_path' in locals() and output_path.exists():
+                try:
+                    output_path.unlink()
+                except Exception:
+                    pass
+
+        result = GOPCompareResult(
+            g=g,
+            bf=bf,
+            label=label,
+            total_frames=gop_result["total_frames"],
+            counts=gop_result["counts"],
+            gop_pattern_sample=gop_result["gop_pattern_sample"],
+            avg_size_I=gop_result.get("avg_size_I"),
+            avg_size_P=gop_result.get("avg_size_P"),
+            avg_size_B=gop_result.get("avg_size_B"),
+            total_size_bytes=gop_result["total_size_bytes"],
+            encoded_file=f"{source.stem}_gop_g{g}_bf{bf}.mp4",
+        )
+        results.append(result)
+
+    return GOPCompareResponse(
+        filename=source.name,
+        start=start,
+        duration=duration,
+        results=results,
+    )
+
+
+# ============================================================
+# S2 Ex 10: audio tracks
+# ============================================================
+
+@router.get("/audio-tracks", response_model=AudioTracksResponse)
+def video_audio_tracks(
+    video: str = Query(..., max_length=255,
+                       description="Source video file name, see GET /video/list"),
+) -> AudioTracksResponse:
+    """Audio track information of a source video.
+
+    Returns the number of audio tracks and a list of audio tracks with their
+    index, codec, sample rate, channels, channel layout, and bitrate.
+    """
+    source = _source_video(video)
+    try:
+        audio_data = get_ffmpeg_client().get_video_audio_tracks(source.name)
+    except Exception as e:
+        raise public_error(502, "Video audio tracks failed", e)
+    return AudioTracksResponse(filename=source.name, **audio_data)
 
 
 # ============================================================

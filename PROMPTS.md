@@ -421,21 +421,90 @@ scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components
 
 **Prompt(s):**
 
+````text
+Implement Exercise 9 (GOP explorer) ONLY. Follow all rules in AI_CONTEXT.md.
+
+IMPORTANT AI POLICY RULE FOR EXERCISE 9:
+The final analysis paragraph explaining what we observe across different `-g` and `-bf` values MUST be written by a human WITHOUT AI. Leave a clear `[HUMAN PLACEHOLDER: Write your own 1-paragraph explanation here without AI]` in `PROMPTS.md` and in the comparison report in `docs/`, and do NOT write any interpretation or analysis prose yourself.
+
+Requirements:
+1. Create a new endpoint `GET /video/gop` (or `POST /video/gop`, consistent with `app/routers/video.py`) that inspects an existing video in `/videos` using `ffprobe` (`-show_frames` JSON output) and returns:
+   - `filename`: input video name
+   - `total_frames`: total number of video frames inspected
+   - `counts`: breakdown of `I`, `P`, and `B` frame counts
+   - `gop_pattern_sample`: short string preview of the frame sequence (e.g. `"IBBPBBPBBPBB..."`)
+   - `frames`: list of frame objects (`index`, `pict_type` (`"I"`, `"P"`, `"B"`), `size_bytes` (`pkt_size` as `int`)).
+2. Add a second fixed, validated worker operation (and corresponding endpoint or helper, e.g. `POST /video/gop-compare` or `POST /video/encode-gop`) that encodes a short segment of a video (e.g., `start=0`, `duration=3` seconds, max 10s) with specified `-g` (GOP size) and `-bf` (max consecutive B-frames) parameters using `libx264` inside `ffmpeg_worker.py`, and returns the resulting GOP frame sequence, frame counts (`I`/`P`/`B`), average frame sizes by type, and total encoded size.
+   - All FFmpeg/ffprobe commands MUST run ONLY in `ffmpeg_worker.py` as fixed validated operations (never a generic command endpoint).
+3. Verify for real against the running Docker Compose services using a short 3-second segment of `bbb_20s.mp4` across at least 3 combinations of `-g` and `-bf` (for example: `(g=12, bf=0)`, `(g=12, bf=2)`, and `(g=30, bf=2)`). Save the raw JSON comparison data (and optionally a clean matplotlib PNG chart in `docs/screenshots/ex09_gop_comparison.png`) in `docs/ex09_gop_comparison.json` and `docs/ex09_gop_comparison.md` (with the `[HUMAN PLACEHOLDER]` at the bottom for my own paragraph).
+4. Add unit tests for the endpoint(s) (mocking `FFmpegClient`) and worker tests (using tiny 1–2s `lavfi` `testsrc` clips, never the full movie).
+5. Update `PROMPTS.md` under `## Exercise 9` with this prompt verbatim, the real verification outputs/tables of numbers, a placeholder for Manual fixes, and `[HUMAN PLACEHOLDER: Write your own 1-paragraph explanation here without AI]`. Save the agent log to `docs/agent_logs/ex09_gop_explorer_log.txt`.
+6. Update the endpoints section and status table in `README.md`.
+7. Run the full test suite (`docker compose run --rm api pytest --cov=app --cov=services`) and ensure all tests pass with coverage >= 70%.
+8. Propose a commit message (e.g., `feat(s2): add GOP explorer endpoint and comparison (ex9)`) and wait for my OK before committing.
+````
+
 **Agent log:**
+
+- [Full opencode conversation for exercise 9](docs/agent_logs/ex09_gop_explorer_log.txt)
 
 **Verification:**
 
-**Manual fixes:**
+- Targeted tests in the API container: `pytest tests/test_endpoints.py tests/test_video_worker.py -k "gop"` → **77 passed** (all GOP-related tests).
+- Full test suite: `docker compose run --rm api pytest --cov=app --cov=services` → **623 passed, 7 skipped, 92% coverage**.
+- Live in compose (GET /video/gop):
+  - `GET /video/gop?video=bbb_20s.mp4&start=0&duration=3` → HTTP 200, 69 frames (2 I, 27 P, 40 B), pattern `IBPPPPIPPBPBPBPBPBPBBBPBBBPBPBPBPBPBBBPBBBPBPBBBPBPBPBBBPBBBPBBBPBBBP`
+- Live in compose (POST /video/gop-compare):
+  - Tested 3 combinations: (g=12, bf=0), (g=12, bf=2), (g=30, bf=2)
+  - Results saved to `docs/ex09_gop_comparison.json` and `docs/ex09_gop_comparison.md`
+  - Best compression: g=30, bf=2 (356,875 bytes, 23.4% smaller than g=12,bf=0 baseline)
+- Error cases live: `video=nope.mp4` → 404; `video=../etc/passwd.mp4` → 400; invalid combinations → 400
+
+**Paragraph without AI:**
+In the three tested configurations on the 3-second Big Buck Bunny clip, a clear size hierarchy between frame types is evident: I-frames are the largest as they contain complete intra-coded images, P-frames are notably smaller due to forward temporal prediction, and B-frames are the smallest because of bidirectional prediction. Activating B-frames (g=12, bf=2) decreases the overall file size by 11.2% (from 466,187 bytes to 413,813 bytes) in comparison to bf=0, since numerous P-frames are substituted with smaller B-frames. Increasing the maximum GOP length from g=12 to g=30 (bf=2) further reduces the file size by 23.4% overall (to 356,875 bytes), as it results in fewer heavy I-frames being added and the encoder primarily depends on inter-frame prediction throughout the sequence.
+
 
 ## Exercise 10
 
 **Prompt(s):**
 
+````text
+Implement Exercise 10 (Audio tracks endpoint) ONLY. Follow all rules in AI_CONTEXT.md.
+
+Requirements:
+1. Create a new endpoint `GET /video/audio-tracks` that takes a `video` filename query parameter (validated against `/videos` just like `/video/info`).
+2. Add a dedicated, fixed validated operation in `ffmpeg_worker.py` (using `ffprobe` JSON output to extract only audio streams) and the corresponding method in `services/ffmpeg_client.py` (never run `ffprobe` directly in the API container and never create a generic command endpoint).
+3. Return a clean JSON response (with Pydantic schemas in `app/schemas.py`) containing:
+   - `filename`: the input file name
+   - `audio_track_count`: number of audio tracks (`int`)
+   - `audio_tracks`: list of objects, each with `index` (`int`), `codec` (`str`), `sample_rate_hz` (`int`), `channels` (`int`), `channel_layout` (`str`), `bit_rate_kbps` (`float`).
+4. Add unit tests for the endpoint (mocking `FFmpegClient`) and worker tests (using tiny 1-2s `lavfi` `testsrc` clips, never the full movie).
+5. Verify the endpoint for real against the running Docker Compose services using `bbb_20s.mp4` (which must show 3 audio tracks: AAC mono, MP3 stereo, AC3 5.1), and save the real JSON response as evidence in `docs/ex10_audio_tracks_response.json`.
+6. Update `PROMPTS.md` under `## Exercise 10` with this prompt verbatim, the comparison table, verification steps, and a placeholder for Manual fixes. Save the agent log to `docs/agent_logs/ex10_prompt_battle_log.txt`.
+7. Update the endpoints section and status table in `README.md` (marking all Exercises 1-10 as completed ✅).
+8. Run the full test suite (`docker compose run --rm api pytest --cov=app --cov=services`) and ensure all tests pass with coverage >= 70%.
+9. Propose a commit message (e.g., `feat(s2): add audio tracks endpoint (ex10)`) and wait for my OK before committing.
+````
+
 **Agent log:**
+
+- [Full opencode conversation for exercise 10](docs/agent_logs/ex10_prompt_battle_log.txt)
 
 **Verification:**
 
+- Targeted tests in the API container: `pytest tests/test_endpoints.py tests/test_video_worker.py -k "audio"` → **29 passed, 1 skipped** (real-ffprobe test; the API image has no ffmpeg).
+- Full test suite: `docker compose run --rm api pytest --cov=app --cov=services` → **650 passed, 8 skipped, 92% coverage**.
+- Live in compose:
+  - `GET /video/audio-tracks?video=bbb_20s.mp4` → HTTP 200, 3 audio tracks (AAC mono 97.2 kbps, MP3 stereo 96.0 kbps, AC3 5.1 384.0 kbps)
+  - `GET /video/audio-tracks?video=big_buck_bunny_720p_h264.mov` → HTTP 200, 1 audio track (AAC 5.1 437.6 kbps)
+- Error cases live: `video=nope.mp4` → 404 `Video not found`; `video=../etc/passwd.mp4` → 400 `Invalid video name`; missing param → 422.
+
 **Manual fixes:**
+
+- Fixed test parametrization: Worker test for bad output handling needed `expect_success` parameter to handle case where invalid `codec_name` without `index` is gracefully skipped (returns empty list instead of error).
+- Fixed schema typo: `cription` → `description` in `AudioTrackInfo.bit_rate_kbps` field.
+- Fixed ffprobe command assertion: Worker test now checks `cmd[-1]` instead of `cmd[cmd.index("-i") + 1]` since ffprobe doesn't use `-i` flag.
+- [HUMAN NOTE: Any additional manual fixes here]
 
 ## Bonus
 

@@ -3,6 +3,7 @@
 Covers all endpoints: health, color, image/resize, image/chroma, jpeg/encode, battle.
 """
 import io
+import json
 import numpy as np
 from unittest.mock import patch, MagicMock
 from PIL import Image
@@ -1635,3 +1636,412 @@ def test_ffmpeg_client_yuv_histogram_video_unreachable(tmp_path):
                side_effect=real_requests.ConnectionError("down")):
         with pytest.raises(RuntimeError):
             fc.yuv_histogram_video("clip.mp4")
+
+
+# ============================================================
+# S2 Ex 9: GET /video/gop, POST /video/gop-compare
+# ============================================================
+
+GOP_FAKE_RESPONSE = {
+    "total_frames": 75,
+    "counts": {"I": 3, "P": 24, "B": 48},
+    "gop_pattern_sample": "IBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBPBB",
+    "frames": [
+        {"index": 0, "pict_type": "I", "size_bytes": 15000},
+        {"index": 1, "pict_type": "B", "size_bytes": 3000},
+        {"index": 2, "pict_type": "B", "size_bytes": 2800},
+        {"index": 3, "pict_type": "P", "size_bytes": 8000},
+    ],
+}
+
+GOP_ENCODE_FAKE_RESPONSE = {
+    "total_frames": 75,
+    "counts": {"I": 3, "P": 24, "B": 48},
+    "gop_pattern_sample": "IBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBPBB",
+    "avg_size_I": 15000.0,
+    "avg_size_P": 8000.0,
+    "avg_size_B": 2900.0,
+    "total_size_bytes": 450000,
+    "frames": [
+        {"index": 0, "pict_type": "I", "size_bytes": 15000},
+        {"index": 1, "pict_type": "B", "size_bytes": 3000},
+    ],
+}
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_success(mock_get_client, videos):
+    """GOP analysis returns frame counts, pattern, and frame details."""
+    mock_get_client.return_value.get_video_gop.return_value = GOP_FAKE_RESPONSE
+    response = client.get("/video/gop", params={"video": "clip.mp4", "start": 1, "duration": 3})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["filename"] == "clip.mp4"
+    assert body["total_frames"] == 75
+    assert body["counts"] == {"I": 3, "P": 24, "B": 48}
+    assert body["gop_pattern_sample"] == "IBBPBBPBBPBBIBBPBBPBBPBBIBBPBBPBBPBB"
+    assert len(body["frames"]) == 4
+    assert body["frames"][0] == {"index": 0, "pict_type": "I", "size_bytes": 15000}
+    mock_get_client.return_value.get_video_gop.assert_called_once_with("clip.mp4", 1, 3)
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_defaults(mock_get_client, videos):
+    """start and duration default to 0 and 3 seconds."""
+    mock_get_client.return_value.get_video_gop.return_value = GOP_FAKE_RESPONSE
+    response = client.get("/video/gop", params={"video": "clip.mp4"})
+    assert response.status_code == 200
+    mock_get_client.return_value.get_video_gop.assert_called_once_with("clip.mp4", 0, 3)
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_unknown_and_invalid_video(mock_get_client, videos):
+    """Unknown video: 404; path tricks: 400; missing param: 422; worker not called."""
+    response = client.get("/video/gop", params={"video": "missing.mp4"})
+    assert response.status_code == 404 and response.json() == {"detail": "Video not found"}
+    for bad in ("../secret.mp4", "notes.txt"):
+        response = client.get("/video/gop", params={"video": bad})
+        assert response.status_code == 400
+    assert client.get("/video/gop").status_code == 422
+    mock_get_client.return_value.get_video_gop.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_worker_failure_is_generic(mock_get_client, videos):
+    """Worker failure: 502 with a fixed message, no internal details."""
+    mock_get_client.return_value.get_video_gop.side_effect = RuntimeError(
+        "FFmpeg /video/gop failed: HTTP 500 /videos/clip.mp4")
+    response = client.get("/video/gop", params={"video": "clip.mp4"})
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Video GOP analysis failed"}
+
+
+def test_ffmpeg_client_get_video_gop_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).get_video_gop("clip.mp4")
+
+
+@pytest.mark.parametrize("status,body,ok", [
+    (200, {"success": True, **GOP_FAKE_RESPONSE}, True),
+    (200, {"success": True}, False),                   # missing fields
+    (200, {"success": True, "total_frames": "x"}, False),
+    (200, {"success": False, **GOP_FAKE_RESPONSE}, False),
+    (404, {"success": False, "error": "Input video not found"}, False),
+    (200, ["not", "a", "dict"], False),
+    (200, ValueError("no JSON"), False),
+])
+def test_ffmpeg_client_get_video_gop_calls_worker(tmp_path, status, body, ok):
+    """The client sends only the video name; anything but the expected structure raises."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/gop"
+        assert json == {"input_video": "clip.mp4", "start": 2, "duration": 3}
+        response = MagicMock(status_code=status)
+        if isinstance(body, Exception):
+            response.json.side_effect = body
+        else:
+            response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if ok:
+            result = fc.get_video_gop("clip.mp4", 2, 3)
+            assert result["total_frames"] == 75
+            assert result["counts"]["I"] == 3
+        else:
+            with pytest.raises(RuntimeError):
+                fc.get_video_gop("clip.mp4", 2, 3)
+    assert list(tmp_path.iterdir()) == []      # nothing written to the shared dir
+
+
+# --- gop-compare tests ---
+
+GOP_COMBOS = [{"g": 12, "bf": 0}, {"g": 12, "bf": 2}, {"g": 30, "bf": 2}]
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_compare_success(mock_get_client, videos):
+    """Multiple GOP combinations encoded and compared."""
+    _, data_dir = videos
+    # Create fake output files for each combination
+    for combo in GOP_COMBOS:
+        out = data_dir / f"video_gop_test_{combo['g']}_{combo['bf']}.mp4"
+        out.write_bytes(b"fake mp4")
+
+    mock_get_client.return_value.gop_encode_video.side_effect = [
+        (data_dir / f"video_gop_test_{c['g']}_{c['bf']}.mp4", GOP_ENCODE_FAKE_RESPONSE)
+        for c in GOP_COMBOS
+    ]
+
+    response = client.post("/video/gop-compare", params={
+        "video": "clip.mp4", "start": 0, "duration": 3,
+        "combinations": json.dumps(GOP_COMBOS)
+    })
+    assert response.status_code == 200
+    body = response.json()
+    assert body["filename"] == "clip.mp4"
+    assert body["start"] == 0
+    assert body["duration"] == 3
+    assert len(body["results"]) == 3
+    for i, res in enumerate(body["results"]):
+        assert res["g"] == GOP_COMBOS[i]["g"]
+        assert res["bf"] == GOP_COMBOS[i]["bf"]
+        assert res["total_frames"] == 75
+        assert res["counts"] == {"I": 3, "P": 24, "B": 48}
+        assert res["avg_size_I"] == 15000.0
+        assert res["avg_size_P"] == 8000.0
+        assert res["avg_size_B"] == 2900.0
+        assert res["total_size_bytes"] == 450000
+
+
+@pytest.mark.parametrize("combos,error", [
+    ("not json", "combinations must be valid JSON array"),
+    ("[]", "combinations must be a non-empty array"),
+    ("[{}]", "each combination must have 'g' and 'bf'"),
+    ("[{\"g\": 0, \"bf\": 2}]", "g must be integer 1-300"),
+    ("[{\"g\": 12, \"bf\": 17}]", "bf must be integer 0-16"),
+    ("[{\"g\": 12, \"bf\": 2}, {\"g\": 301, \"bf\": 2}]", "g must be integer 1-300"),
+])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_compare_invalid_combinations(mock_get_client, combos, error, videos):
+    """Invalid combinations JSON or values: 400 before any worker call."""
+    response = client.post("/video/gop-compare", params={
+        "video": "clip.mp4", "combinations": combos
+    })
+    assert response.status_code == 400
+    assert response.json()["detail"] == error
+    mock_get_client.return_value.gop_encode_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_compare_unknown_video(mock_get_client, videos):
+    """Unknown video: 404; worker not called."""
+    response = client.post("/video/gop-compare", params={
+        "video": "missing.mp4", "combinations": json.dumps(GOP_COMBOS)
+    })
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Video not found"}
+    mock_get_client.return_value.gop_encode_video.assert_not_called()
+
+
+@pytest.mark.parametrize("name", ["../secret.mp4", "notes.txt"])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_compare_invalid_video(mock_get_client, name, videos):
+    """Path tricks: 400; worker not called."""
+    response = client.post("/video/gop-compare", params={
+        "video": name, "combinations": json.dumps(GOP_COMBOS)
+    })
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid video name"}
+    mock_get_client.return_value.gop_encode_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_gop_compare_worker_failure_is_generic(mock_get_client, videos):
+    """Worker failure on any combination: 502 with a fixed message."""
+    mock_get_client.return_value.gop_encode_video.side_effect = RuntimeError(
+        "FFmpeg /video/gop-encode failed: HTTP 500 /data/video_gop_x.mp4")
+    response = client.post("/video/gop-compare", params={
+        "video": "clip.mp4", "combinations": json.dumps(GOP_COMBOS)
+    })
+    assert response.status_code == 502
+    # The endpoint includes the combination in the error message
+    assert "Video GOP encode failed" in response.json()["detail"]
+    assert "g=12" in response.json()["detail"]
+    assert "bf=0" in response.json()["detail"]
+
+
+def test_ffmpeg_client_gop_encode_video_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).gop_encode_video("clip.mp4", 12, 2)
+
+
+@pytest.mark.parametrize("status,body,write_output,ok", [
+    (200, {"success": True, **GOP_ENCODE_FAKE_RESPONSE}, True, True),
+    (200, {"success": True}, False, False),
+    (200, {"success": True, "total_frames": "x"}, False, False),
+    (200, {"success": False, **GOP_ENCODE_FAKE_RESPONSE}, False, False),
+    (404, {"success": False, "error": "Input video not found"}, False, False),
+    (200, ["not", "a", "dict"], False, False),
+    (200, ValueError("no JSON"), False, False),
+])
+def test_ffmpeg_client_gop_encode_video_calls_worker(tmp_path, status, body, write_output, ok):
+    """The client sends only names and numbers; on failure no file is left."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/gop-encode"
+        assert json["input_video"] == "clip.mp4"
+        assert json["g"] == 12
+        assert json["bf"] == 2
+        assert json["start"] == 0
+        assert json["duration"] == 3
+        assert timeout == FFmpegClient.VIDEO_HTTP_TIMEOUT_S
+        assert json["output_file"].endswith(".mp4") and "/" not in json["output_file"]
+        if write_output:
+            (tmp_path / json["output_file"]).write_bytes(b"mp4")
+        response = MagicMock(status_code=status)
+        if isinstance(body, Exception):
+            response.json.side_effect = body
+        else:
+            response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if ok:
+            out_path, result = fc.gop_encode_video("clip.mp4", 12, 2, 0, 3)
+            assert out_path.read_bytes() == b"mp4"
+            assert result["total_frames"] == 75
+        else:
+            with pytest.raises(RuntimeError):
+                fc.gop_encode_video("clip.mp4", 12, 2, 0, 3)
+            assert list(tmp_path.iterdir()) == []
+
+
+def test_ffmpeg_client_gop_encode_video_unreachable(tmp_path):
+    """Connection errors become RuntimeError."""
+    import requests as real_requests
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+    with patch("services.ffmpeg_client.requests.post",
+               side_effect=real_requests.ConnectionError("down")):
+        with pytest.raises(RuntimeError):
+            fc.gop_encode_video("clip.mp4", 12, 2)
+
+
+# ============================================================
+# S2 Ex 10: GET /video/audio-tracks
+# ============================================================
+
+AUDIO_TRACKS_RESPONSE = {
+    "success": True,
+    "audio_track_count": 3,
+    "audio_tracks": [
+        {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1, "channel_layout": "mono", "bit_rate_kbps": 96.0},
+        {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2, "channel_layout": "stereo", "bit_rate_kbps": 96.0},
+        {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6, "channel_layout": "5.1", "bit_rate_kbps": 384.0},
+    ],
+}
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_audio_tracks_success(mock_get_client, videos):
+    """Audio tracks endpoint returns audio_track_count and list of audio tracks."""
+    mock_get_client.return_value.get_video_audio_tracks.return_value = {
+        "audio_track_count": 3,
+        "audio_tracks": [
+            {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1, "channel_layout": "mono", "bit_rate_kbps": 96.0},
+            {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2, "channel_layout": "stereo", "bit_rate_kbps": 96.0},
+            {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6, "channel_layout": "5.1", "bit_rate_kbps": 384.0},
+        ],
+    }
+    response = client.get("/video/audio-tracks", params={"video": "clip.mp4"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["filename"] == "clip.mp4"
+    assert body["audio_track_count"] == 3
+    assert len(body["audio_tracks"]) == 3
+    assert body["audio_tracks"][0] == {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1, "channel_layout": "mono", "bit_rate_kbps": 96.0}
+    assert body["audio_tracks"][1] == {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2, "channel_layout": "stereo", "bit_rate_kbps": 96.0}
+    assert body["audio_tracks"][2] == {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6, "channel_layout": "5.1", "bit_rate_kbps": 384.0}
+    mock_get_client.return_value.get_video_audio_tracks.assert_called_once_with("clip.mp4")
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_audio_tracks_empty(mock_get_client, videos):
+    """Video with no audio tracks: audio_track_count=0, audio_tracks=[]."""
+    mock_get_client.return_value.get_video_audio_tracks.return_value = {
+        "audio_track_count": 0,
+        "audio_tracks": [],
+    }
+    response = client.get("/video/audio-tracks", params={"video": "clip.mp4"})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["audio_track_count"] == 0
+    assert body["audio_tracks"] == []
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_audio_tracks_unknown_and_invalid_video(mock_get_client, videos):
+    """Unknown video: 404; path tricks: 400; missing param: 422; worker not called."""
+    response = client.get("/video/audio-tracks", params={"video": "missing.mp4"})
+    assert response.status_code == 404 and response.json() == {"detail": "Video not found"}
+    for bad in ("../secret.mp4", "notes.txt"):
+        response = client.get("/video/audio-tracks", params={"video": bad})
+        assert response.status_code == 400
+    assert client.get("/video/audio-tracks").status_code == 422
+    mock_get_client.return_value.get_video_audio_tracks.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_audio_tracks_worker_failure_is_generic(mock_get_client, videos):
+    """Worker failure: 502 with a fixed message, no internal details."""
+    mock_get_client.return_value.get_video_audio_tracks.side_effect = RuntimeError(
+        "FFmpeg /video/audio-tracks failed: HTTP 500 /videos/clip.mp4")
+    response = client.get("/video/audio-tracks", params={"video": "clip.mp4"})
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Video audio tracks failed"}
+
+
+def test_ffmpeg_client_get_video_audio_tracks_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).get_video_audio_tracks("clip.mp4")
+
+
+@pytest.mark.parametrize("status,body,ok", [
+    (200, {"success": True, "audio_track_count": 2, "audio_tracks": [{"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1, "channel_layout": "mono", "bit_rate_kbps": 96.0}, {"index": 2, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6, "channel_layout": "5.1", "bit_rate_kbps": 384.0}]}, True),
+    (200, {"success": True}, False),                   # missing fields
+    (200, {"success": True, "audio_track_count": "x", "audio_tracks": []}, False),  # audio_track_count not int
+    (200, {"success": True, "audio_track_count": 1, "audio_tracks": "not a list"}, False),
+    (200, {"success": False, "audio_track_count": 2, "audio_tracks": []}, False),
+    (404, {"success": False, "error": "Input video not found"}, False),
+    (200, ["not", "a", "dict"], False),
+    (200, ValueError("no JSON"), False),
+])
+def test_ffmpeg_client_get_video_audio_tracks_calls_worker(tmp_path, status, body, ok):
+    """The client sends only the video name; anything but the expected structure raises."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/audio-tracks"
+        assert json == {"input_video": "clip.mp4"}
+        response = MagicMock(status_code=status)
+        if isinstance(body, Exception):
+            response.json.side_effect = body
+        else:
+            response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if ok:
+            result = fc.get_video_audio_tracks("clip.mp4")
+            assert result["audio_track_count"] == 2
+            assert len(result["audio_tracks"]) == 2
+        else:
+            with pytest.raises(RuntimeError):
+                fc.get_video_audio_tracks("clip.mp4")
+    assert list(tmp_path.iterdir()) == []      # nothing written to the shared dir
+
+
+def test_ffmpeg_client_get_video_audio_tracks_unreachable(tmp_path):
+    """Connection errors become RuntimeError."""
+    import requests as real_requests
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+    with patch("services.ffmpeg_client.requests.post",
+               side_effect=real_requests.ConnectionError("down")):
+        with pytest.raises(RuntimeError):
+            fc.get_video_audio_tracks("clip.mp4")

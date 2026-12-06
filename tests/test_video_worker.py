@@ -663,8 +663,9 @@ def test_video_yuv_histogram_builds_fixed_command(chroma_worker):
     vf_idx = cmd.index("-vf")
     vf = cmd[vf_idx + 1]
     assert "histogram" in vf
-    assert "mode=waveform" in vf
-    assert "display_mode=stack" in vf
+    assert "levels_mode=0" in vf
+    assert "display_mode=2" in vf
+    assert "components=7" in vf
     assert "scale=iw*2:ih*2" in vf
     assert cmd[cmd.index("-c:v") + 1] == "libx264"
     assert cmd[cmd.index("-preset") + 1] == "veryfast"
@@ -727,6 +728,310 @@ def test_video_yuv_histogram_real_ffmpeg(tmp_path, monkeypatch):
         assert info["streams"][0]["width"] == 640  # 320 * 2 (scale)
         assert info["streams"][0]["height"] == 480  # 240 * 2 (scale)
         assert 0.9 <= float(info["format"]["duration"]) <= 1.1
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# ============================================================
+# /video/gop (S2 Ex 9)
+# ============================================================
+
+FAKE_GOP_STDOUT = json.dumps({
+    "frames": [
+        {"pict_type": "I", "pkt_size": "15000"},
+        {"pict_type": "B", "pkt_size": "3000"},
+        {"pict_type": "B", "pkt_size": "2800"},
+        {"pict_type": "P", "pkt_size": "8000"},
+    ]
+})
+
+FAKE_GOP_ENCODE_STDOUT = json.dumps({
+    "frames": [
+        {"pict_type": "I", "pkt_size": "15000"},
+        {"pict_type": "B", "pkt_size": "3000"},
+        {"pict_type": "P", "pkt_size": "8000"},
+    ]
+})
+
+
+def _gop(base, **overrides):
+    payload = {"input_video": "clip.mov", **overrides}
+    payload = {k: v for k, v in payload.items() if v is not None}
+    return requests.post(f"{base}/video/gop", json=payload, timeout=5)
+
+
+def _gop_encode(base, **overrides):
+    payload = {"input_video": "clip.mov", "output_file": "out.mp4", **overrides}
+    payload = {k: v for k, v in payload.items() if v is not None}
+    return requests.post(f"{base}/video/gop-encode", json=payload, timeout=5)
+
+
+def test_video_gop_fixed_command(chroma_worker):
+    """Fixed ffprobe command with -show_frames; validates start/duration."""
+    base, fake, videos_dir, _ = chroma_worker
+    fake.probe_stdout = FAKE_GOP_STDOUT
+    r = _gop(base, start=2, duration=3)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is True
+    assert body["total_frames"] == 4
+    assert body["counts"] == {"I": 1, "P": 1, "B": 2}
+    assert body["gop_pattern_sample"] == "IBBP"
+    assert len(body["frames"]) == 4
+    assert body["frames"][0] == {"index": 0, "pict_type": "I", "size_bytes": 15000}
+    (cmd,) = fake.commands
+    assert cmd[0] == "ffprobe"
+    # ffprobe command: last argument is the input path
+    assert cmd[-1] == str((videos_dir / "clip.mov").resolve())
+    assert "-show_entries" in cmd
+    assert "frame=pict_type,pkt_size" in cmd[cmd.index("-show_entries") + 1]
+    assert "-read_intervals" in cmd
+    assert "2%+3" in cmd[cmd.index("-read_intervals") + 1]
+    assert fake.kwargs[0]["timeout"] == ffmpeg_worker.VIDEO_PROBE_TIMEOUT_S
+
+
+@pytest.mark.parametrize("overrides", [
+    {"duration": 11}, {"duration": 0}, {"duration": -1},
+    {"start": -1}, {"start": 86_401}, {"start": "0"}, {"start": 1.5},
+    {"input_video": "../outside.mp4"}, {"input_video": "/etc/passwd"},
+    {"input_video": "clip.txt"}, {"input_video": None},
+])
+def test_video_gop_rejects_bad_input(chroma_worker, overrides):
+    """Every invalid parameter is a 400 and ffprobe never runs."""
+    base, fake, _, _ = chroma_worker
+    assert _gop(base, **overrides).status_code == 400
+    assert fake.commands == []
+
+
+def test_video_gop_missing_input(chroma_worker):
+    """A valid name that does not exist: 404 without echoing paths."""
+    base, fake, _, _ = chroma_worker
+    r = _gop(base, input_video="missing.mov")
+    assert r.status_code == 404 and "/" not in r.json()["error"]
+    assert fake.commands == []
+
+
+@pytest.mark.parametrize("stdout,expect_success", [
+    ("", False),
+    ("not json", False),
+    ("[]", False),
+    ("null", False),
+    (json.dumps({"frames": "x"}), False),
+    (json.dumps({"frames": [{"pict_type": "X"}]}), True),  # invalid pict_type skipped, empty result
+])
+def test_video_gop_bad_output_is_generic_failure(chroma_worker, stdout, expect_success):
+    """Unusable ffprobe output: generic failure, nothing of it echoed."""
+    base, fake, _, _ = chroma_worker
+    fake.probe_stdout = stdout
+    result = _gop(base).json()
+    if expect_success:
+        assert result["success"] is True
+        assert result["total_frames"] == 0
+        assert result["frames"] == []
+    else:
+        assert result == {"success": False, "error": "FFmpeg operation failed"}
+
+
+def test_video_gop_encode_fixed_command(chroma_worker):
+    """Fixed ffmpeg command with -g and -bf; then ffprobe to analyze result."""
+    base, fake, videos_dir, data_dir = chroma_worker
+    fake.probe_stdout = FAKE_GOP_ENCODE_STDOUT
+    r = _gop_encode(base, start=1, duration=3, g=12, bf=2)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is True
+    assert body["total_frames"] == 3
+    assert body["counts"] == {"I": 1, "P": 1, "B": 1}
+    assert body["avg_size_I"] == 15000.0
+    assert body["avg_size_P"] == 8000.0
+    assert body["avg_size_B"] == 3000.0
+    assert body["total_size_bytes"] >= 0
+    # First command is ffmpeg encode
+    encode_cmd = fake.commands[0]
+    assert encode_cmd[0] == "ffmpeg"
+    assert "-g" in encode_cmd and encode_cmd[encode_cmd.index("-g") + 1] == "12"
+    assert "-bf" in encode_cmd and encode_cmd[encode_cmd.index("-bf") + 1] == "2"
+    assert "-c:v" in encode_cmd and encode_cmd[encode_cmd.index("-c:v") + 1] == "libx264"
+    # Second command is ffprobe analysis
+    probe_cmd = fake.commands[1]
+    assert probe_cmd[0] == "ffprobe"
+    assert "-show_entries" in probe_cmd
+    assert "frame=pict_type,pkt_size" in probe_cmd[probe_cmd.index("-show_entries") + 1]
+    assert fake.kwargs[0]["timeout"] == ffmpeg_worker.VIDEO_FFMPEG_TIMEOUT_S
+    assert fake.kwargs[1]["timeout"] == ffmpeg_worker.VIDEO_PROBE_TIMEOUT_S
+
+
+@pytest.mark.parametrize("overrides", [
+    {"g": 0}, {"g": 301}, {"g": "12"},
+    {"bf": -1}, {"bf": 17}, {"bf": "2"},
+    {"duration": 11}, {"duration": 0}, {"duration": -1},
+    {"start": -1}, {"start": 86_401}, {"start": "0"}, {"start": 1.5},
+    {"output_file": "out.mkv"}, {"output_file": "../out.mp4"}, {"output_file": None},
+    {"input_video": "../outside.mp4"}, {"input_video": "/etc/passwd"},
+    {"input_video": "clip.txt"}, {"input_video": None},
+])
+def test_video_gop_encode_rejects_bad_input(chroma_worker, overrides):
+    """Every invalid parameter is a 400 and ffmpeg never runs."""
+    base, fake, _, _ = chroma_worker
+    assert _gop_encode(base, **overrides).status_code == 400
+    assert fake.commands == []
+
+
+def test_video_gop_encode_missing_input(chroma_worker):
+    """A valid name that does not exist: 404 without echoing paths."""
+    base, fake, _, _ = chroma_worker
+    r = _gop_encode(base, input_video="missing.mov", g=12, bf=2)
+    assert r.status_code == 404 and "/" not in r.json()["error"]
+    assert fake.commands == []
+
+
+@pytest.mark.parametrize("encode_returncode,probe_returncode,encode_stdout,probe_stdout", [
+    (1, 0, "", FAKE_GOP_ENCODE_STDOUT),      # ffmpeg fails
+    (0, 1, FAKE_GOP_ENCODE_STDOUT, ""),      # ffprobe fails
+    (0, 0, FAKE_GOP_ENCODE_STDOUT, "not json"),
+    (0, 0, FAKE_GOP_ENCODE_STDOUT, json.dumps({"frames": "x"})),
+])
+def test_video_gop_encode_bad_output_is_generic_failure(tmp_path, monkeypatch, encode_returncode, probe_returncode, encode_stdout, probe_stdout):
+    """Unusable ffmpeg/ffprobe output: generic failure."""
+    class FakeBoth:
+        def __init__(self, encode_returncode, probe_returncode, encode_stdout, probe_stdout):
+            self.encode_returncode = encode_returncode
+            self.probe_returncode = probe_returncode
+            self.encode_stdout = encode_stdout
+            self.probe_stdout = probe_stdout
+            self.commands = []
+            self.kwargs = []
+
+        def __call__(self, cmd, **kwargs):
+            self.commands.append(list(cmd))
+            self.kwargs.append(kwargs)
+            if cmd[0] == "ffmpeg":
+                return subprocess.CompletedProcess(cmd, self.encode_returncode, stdout=self.encode_stdout, stderr="")
+            return subprocess.CompletedProcess(cmd, self.probe_returncode, stdout=self.probe_stdout, stderr="")
+
+    fake = FakeBoth(encode_returncode, probe_returncode, encode_stdout, probe_stdout)
+    monkeypatch.setattr(ffmpeg_worker.subprocess, "run", fake)
+    server, base, videos_dir, data_dir = _start_worker(tmp_path, monkeypatch)
+    try:
+        (videos_dir / "clip.mov").write_bytes(b"fake video")
+        r = _gop_encode(base, start=0, duration=3, g=12, bf=2)
+        assert r.json() == {"success": False, "error": "FFmpeg operation failed"}
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+# ============================================================
+# /video/audio-tracks (S2 Ex 10)
+# ============================================================
+
+FAKE_AUDIO_TRACKS_STDOUT = json.dumps({
+    "streams": [
+        {"index": 1, "codec_name": "aac", "sample_rate": "48000", "channels": "1", "channel_layout": "mono", "bit_rate": "96000"},
+        {"index": 2, "codec_name": "mp3", "sample_rate": "48000", "channels": "2", "channel_layout": "stereo", "bit_rate": "96000"},
+        {"index": 3, "codec_name": "ac3", "sample_rate": "48000", "channels": "6", "channel_layout": "5.1", "bit_rate": "384000"},
+    ]
+})
+
+FAKE_AUDIO_TRACKS_EMPTY_STDOUT = json.dumps({"streams": []})
+
+
+def _audio_tracks(base, **overrides):
+    payload = {"input_video": "clip.mov", **overrides}
+    payload = {k: v for k, v in payload.items() if v is not None}
+    return requests.post(f"{base}/video/audio-tracks", json=payload, timeout=5)
+
+
+def test_video_audio_tracks_fixed_command(chroma_worker):
+    """Fixed ffprobe command with -select_streams a; validates input_video."""
+    base, fake, videos_dir, _ = chroma_worker
+    fake.probe_stdout = FAKE_AUDIO_TRACKS_STDOUT
+    r = _audio_tracks(base)
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is True
+    assert body["audio_track_count"] == 3
+    assert len(body["audio_tracks"]) == 3
+    assert body["audio_tracks"][0] == {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1, "channel_layout": "mono", "bit_rate_kbps": 96.0}
+    assert body["audio_tracks"][1] == {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2, "channel_layout": "stereo", "bit_rate_kbps": 96.0}
+    assert body["audio_tracks"][2] == {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6, "channel_layout": "5.1", "bit_rate_kbps": 384.0}
+    (cmd,) = fake.commands
+    assert cmd[0] == "ffprobe"
+    # ffprobe command: last argument is the input path (no -i flag)
+    assert cmd[-1] == str((videos_dir / "clip.mov").resolve())
+    assert "-select_streams" in cmd and cmd[cmd.index("-select_streams") + 1] == "a"
+    assert "-show_entries" in cmd
+    assert "stream=index,codec_name,sample_rate,channels,channel_layout,bit_rate" in cmd[cmd.index("-show_entries") + 1]
+    assert fake.kwargs[0]["timeout"] == ffmpeg_worker.VIDEO_PROBE_TIMEOUT_S
+
+
+@pytest.mark.parametrize("overrides", [
+    {"input_video": None}, {"input_video": "../outside.mp4"},
+    {"input_video": "/etc/passwd"}, {"input_video": "clip.txt"},
+    {"input_video": ["clip.mov"]},
+])
+def test_video_audio_tracks_rejects_bad_input(chroma_worker, overrides):
+    """Every invalid parameter is a 400 and ffprobe never runs."""
+    base, fake, _, _ = chroma_worker
+    assert _audio_tracks(base, **overrides).status_code == 400
+    assert fake.commands == []
+
+
+def test_video_audio_tracks_missing_input(chroma_worker):
+    """A valid name that does not exist: 404 without echoing paths."""
+    base, fake, _, _ = chroma_worker
+    r = _audio_tracks(base, input_video="missing.mov")
+    assert r.status_code == 404 and "/" not in r.json()["error"]
+    assert fake.commands == []
+
+
+@pytest.mark.parametrize("stdout,expect_success", [
+    ("", False),
+    ("not json", False),
+    ("[]", False),
+    ("null", False),
+    (json.dumps({"streams": "x"}), False),
+    (json.dumps({"streams": [{"codec_name": "aac"}]}), True),  # missing index, skipped gracefully
+])
+def test_video_audio_tracks_bad_output_is_generic_failure(chroma_worker, stdout, expect_success):
+    """Unusable ffprobe output: generic failure, nothing of it echoed."""
+    base, fake, _, _ = chroma_worker
+    fake.probe_stdout = stdout
+    result = _audio_tracks(base).json()
+    if expect_success:
+        assert result["success"] is True
+        assert result["audio_track_count"] == 0
+        assert result["audio_tracks"] == []
+    else:
+        assert result == {"success": False, "error": "FFmpeg operation failed"}
+
+
+
+
+@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+                    reason="ffmpeg is only installed in the ffmpeg image")
+def test_video_audio_tracks_real_ffprobe(tmp_path, monkeypatch):
+    """1-second testsrc + tone -> /video/audio-tracks -> 1 audio track."""
+    server, base, videos_dir, _ = _start_worker(tmp_path, monkeypatch)
+    try:
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error",
+             "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240:rate=25",
+             "-f", "lavfi", "-i", "sine=frequency=440:duration=1:sample_rate=44100",
+             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+             "-c:a", "aac", "-shortest", str(videos_dir / "testsrc.mp4")],
+            check=True, timeout=30)
+        r = _audio_tracks(base, input_video="testsrc.mp4")
+        assert r.status_code == 200 and r.json()["success"]
+        assert str(tmp_path) not in r.text
+        body = r.json()
+        assert body["audio_track_count"] == 1
+        assert len(body["audio_tracks"]) == 1
+        assert body["audio_tracks"][0]["index"] == 1
+        assert body["audio_tracks"][0]["codec"] == "aac"
+        assert body["audio_tracks"][0]["sample_rate_hz"] == 44100
+        assert body["audio_tracks"][0]["channels"] == 1
     finally:
         server.shutdown()
         server.server_close()

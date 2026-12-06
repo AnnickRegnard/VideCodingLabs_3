@@ -192,6 +192,63 @@ curl.exe -X POST -o videos/yuv_histogram.mp4 "http://127.0.0.1:8000/video/yuv-hi
 
 Output verified with ffprobe: 5s duration, h264 256x636 (histogram display), aac audio. Screenshot: [docs/screenshots/ex08_yuv_histogram.png](docs/screenshots/ex08_yuv_histogram.png).
 
+### `GET /video/gop` and `POST /video/gop-compare` (Exercise 9)
+
+Inspect GOP structure of a source video using ffprobe (`-show_frames`), and compare GOP parameters by encoding the same segment with different `-g` (GOP size) and `-bf` (max B-frames) values.
+
+**GET /video/gop** - Query params: `video` (file name from `/video/list`), `start` (default 0), `duration` (default 3, max 10).
+
+Returns: `filename`, `total_frames`, `counts` (I/P/B), `gop_pattern_sample`, `frames` (list of index, pict_type, size_bytes).
+
+```powershell
+curl.exe "http://127.0.0.1:8000/video/gop?video=bbb_20s.mp4&start=0&duration=3"
+```
+
+**POST /video/gop-compare** - Query params: `video`, `start`, `duration`, `combinations` (JSON array of objects with `g` and `bf`, optional `label`).
+
+Returns: comparison of each combination with frame counts, pattern, average frame sizes by type, total encoded size.
+
+```powershell
+$combos = '[{"g":12,"bf":0},{"g":12,"bf":2},{"g":30,"bf":2}]'
+curl.exe -X POST "http://127.0.0.1:8000/video/gop-compare?video=bbb_20s.mp4&start=0&duration=3&combinations=$combos"
+```
+
+Results on 3s segment of `bbb_20s.mp4`:
+| g | bf | I-frames | P-frames | B-frames | Total size | vs baseline (g=12,bf=0) |
+|---|----|----------|----------|----------|------------|-------------------------|
+| 12 | 0 | 11 | 61 | 0 | 466,187 B | baseline |
+| 12 | 2 | 7 | 33 | 32 | 413,813 B | -11.2% |
+| 30 | 2 | 4 | 33 | 35 | 356,875 B | -23.4% |
+
+Full comparison data: [docs/ex09_gop_comparison.json](docs/ex09_gop_comparison.json), analysis: [docs/ex09_gop_comparison.md](docs/ex09_gop_comparison.md).
+
+### `GET /video/audio-tracks` (Exercise 10)
+
+Returns audio track information for a source video. Query param: `video` (plain file name from `/video/list`; 400 for paths, 404 if missing).
+
+Returns:
+- **filename**: source video file name
+- **audio_track_count**: number of audio tracks
+- **audio_tracks**: list of objects with `index` (stream index), `codec` (codec name), `sample_rate_hz` (sample rate in Hz), `channels` (number of channels), `channel_layout` (layout string), `bit_rate_kbps` (bitrate in kbit/s)
+
+```powershell
+curl.exe "http://127.0.0.1:8000/video/audio-tracks?video=bbb_20s.mp4"
+```
+
+Response on `bbb_20s.mp4` (full: [docs/ex10_audio_tracks_response.json](docs/ex10_audio_tracks_response.json)):
+
+```json
+{
+  "filename": "bbb_20s.mp4",
+  "audio_track_count": 3,
+  "audio_tracks": [
+    {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1, "channel_layout": "mono", "bit_rate_kbps": 97.2},
+    {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2, "channel_layout": "stereo", "bit_rate_kbps": 96.0},
+    {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6, "channel_layout": "5.1(side)", "bit_rate_kbps": 384.0}
+  ]
+}
+```
+
 ## Exercise status
 
 | Exercise | Topic | Endpoint(s) | Status |
@@ -204,5 +261,5 @@ Output verified with ffprobe: 5s duration, h264 256x636 (histogram display), aac
 | 6 | Track counter: list all streams with index, type, codec, [response](docs/ex06_tracks_response.json) | `GET /video/tracks` | ✅ Done |
 | 7 | Macroblocks & motion vectors: codecview filter (mv + qp), [ffprobe output](#post-video-motion-vectors-exercise-7) | `POST /video/motion-vectors` | ✅ Done |
 | 8 | YUV histogram: histogram filter (waveform stacked), [screenshot](docs/screenshots/ex08_yuv_histogram.png) | `POST /video/yuv-histogram` | ✅ Done |
-| 9 | | | ⬜ To do |
-| 10 | | | ⬜ To do |
+| 9 | GOP explorer: ffprobe frame analysis + libx264 GOP comparison, [data](docs/ex09_gop_comparison.json) [analysis](docs/ex09_gop_comparison.md) | `GET /video/gop`, `POST /video/gop-compare` | ✅ Done |
+| 10 | Audio tracks: list audio streams with codec, sample rate, channels, layout, bitrate, [response](docs/ex10_audio_tracks_response.json) | `GET /video/audio-tracks` | ✅ Done |

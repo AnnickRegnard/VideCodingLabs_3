@@ -1,0 +1,30 @@
+{
+  "filename": "bbb_20s.mp4",
+  "audio_track_count": 3,
+  "audio_tracks": [
+    {
+      "index": 1,
+      "codec": "aac",
+      "sample_rate_hz": 48000,
+      "channels": 1,
+      "channel_layout": "mono",
+      "bit_rate_kbps": 97.2
+    },
+    {
+      "index": 2,
+      "codec": "mp3",
+      "sample_rate_hz": 48000,
+      "channels": 2,
+      "channel_layout": "stereo",
+      "bit_rate_kbps": 96.0
+    },
+    {
+      "index": 3,
+      "codec": "ac3",
+      "sample_rate_hz": 48000,
+      "channels": 6,
+      "channel_layout": "5.1(side)",
+      "bit_rate_kbps": 384.0
+    }
+  ]
+}

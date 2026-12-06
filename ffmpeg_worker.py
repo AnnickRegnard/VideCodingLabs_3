@@ -262,6 +262,12 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._handle_video_motion_vectors(data)
         elif path == "/video/yuv-histogram":
             self._handle_video_yuv_histogram(data)
+        elif path == "/video/gop":
+            self._handle_video_gop(data)
+        elif path == "/video/gop-encode":
+            self._handle_video_gop_encode(data)
+        elif path == "/video/audio-tracks":
+            self._handle_video_audio_tracks(data)
         elif path == "/video/bbb-container":
             self._handle_video_bbb_container(data)
         else:
@@ -726,6 +732,255 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,
         ]
         self._send_result(self._run_ffmpeg(cmd, timeout=VIDEO_FFMPEG_TIMEOUT_S))
+
+    def _handle_video_gop(self, data):
+        """Inspect GOP structure of a source video using ffprobe (S2 Ex 9).
+
+        Input: {"input_video": name in VIDEOS_DIR, "start": int seconds (default 0),
+        "duration": int seconds (default 3, max 10)}.
+        Runs ffprobe -show_frames on the video segment and returns frame types,
+        counts, and pattern.
+        """
+        start = self._int_param({"start": data.get("start", 0)}, "start",
+                                0, VIDEO_START_MAX_S)
+        if start is None:
+            return
+        duration = self._int_param({"duration": data.get("duration", 3)}, "duration",
+                                   1, 10)  # max 10 seconds for fast processing
+        if duration is None:
+            return
+        input_path = safe_video_path(data.get("input_video"))
+        if input_path is None:
+            self._send_error(400, "input_video must be a plain video file name")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+
+        # ffprobe with -show_frames to get pict_type and pkt_size for each frame
+        cmd = [
+            "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+            "-select_streams", "v:0",
+            "-show_entries", "frame=pict_type,pkt_size",
+            "-of", "json",
+            "-read_intervals", f"{start}%+{duration}",
+            input_path
+        ]
+        result = self._run_ffmpeg(cmd, timeout=VIDEO_PROBE_TIMEOUT_S)
+        if not result.get("success"):
+            self._send_result(result)
+            return
+        try:
+            probe = json.loads(result.get("stdout") or "")
+            frames = probe.get("frames", [])
+            if not isinstance(frames, list):
+                raise ValueError("unexpected ffprobe JSON layout")
+        except (ValueError, AttributeError):
+            logger.warning("ffprobe output not recognised: %r",
+                           (result.get("stdout") or "")[:200])
+            self._send_result({"success": False, "error": "ffprobe output not recognised"})
+            return
+
+        frame_infos = []
+        counts = {"I": 0, "P": 0, "B": 0}
+        pattern_chars = []
+        for i, f in enumerate(frames):
+            if not isinstance(f, dict):
+                continue
+            pict_type = f.get("pict_type")
+            pkt_size = f.get("pkt_size")
+            if pict_type not in ("I", "P", "B"):
+                continue
+            size = int(pkt_size) if isinstance(pkt_size, (int, str)) and str(pkt_size).isdigit() else 0
+            frame_infos.append({"index": i, "pict_type": pict_type, "size_bytes": size})
+            counts[pict_type] = counts.get(pict_type, 0) + 1
+            pattern_chars.append(pict_type)
+
+        gop_pattern = "".join(pattern_chars[:100])  # first 100 chars
+        self._send_json({
+            "success": True,
+            "total_frames": len(frame_infos),
+            "counts": counts,
+            "gop_pattern_sample": gop_pattern,
+            "frames": frame_infos
+        })
+
+    def _handle_video_gop_encode(self, data):
+        """Encode a video segment with specific GOP parameters (S2 Ex 9).
+
+        Input: {"input_video": name in VIDEOS_DIR, "output_file": .mp4 name
+        in DATA_DIR, "start": int seconds (default 0), "duration": int seconds (default 3, max 10),
+        "g": int (GOP size, 1-300), "bf": int (max B-frames, 0-16)}.
+        Runs ffmpeg with libx264 using specified -g and -bf, then probes the result
+        with ffprobe to return frame type analysis.
+        """
+        start = self._int_param({"start": data.get("start", 0)}, "start",
+                                0, VIDEO_START_MAX_S)
+        if start is None:
+            return
+        duration = self._int_param({"duration": data.get("duration", 3)}, "duration",
+                                   1, 10)  # max 10 seconds for fast processing
+        if duration is None:
+            return
+        g = self._int_param(data, "g", 1, 300)
+        if g is None:
+            return
+        bf = self._int_param(data, "bf", 0, 16)
+        if bf is None:
+            return
+        output_name = data.get("output_file")
+        if not isinstance(output_name, str) or not output_name.lower().endswith(".mp4"):
+            self._send_error(400, "output_file must end with .mp4")
+            return
+        input_path = safe_video_path(data.get("input_video"))
+        output_path = safe_path(output_name)
+        if input_path is None or output_path is None:
+            self._send_error(400, "File names must be plain names inside the video/shared directory")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+
+        # Encode with specified GOP parameters
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
+            "-ss", str(start), "-t", str(duration), "-i", input_path,
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-g", str(g), "-bf", str(bf),
+            "-pix_fmt", "yuv420p",
+            "-movflags", "+faststart", "-write_tmcd", "0",
+            "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,
+        ]
+        result = self._run_ffmpeg(cmd, timeout=VIDEO_FFMPEG_TIMEOUT_S)
+        if not result.get("success"):
+            self._send_result(result)
+            return
+
+        # Probe the encoded output to analyze GOP structure
+        probe_cmd = [
+            "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+            "-select_streams", "v:0",
+            "-show_entries", "frame=pict_type,pkt_size",
+            "-of", "json",
+            output_path
+        ]
+        probe_result = self._run_ffmpeg(probe_cmd, timeout=VIDEO_PROBE_TIMEOUT_S)
+        if not probe_result.get("success"):
+            self._send_result(probe_result)
+            return
+        try:
+            probe = json.loads(probe_result.get("stdout") or "")
+            frames = probe.get("frames", [])
+            if not isinstance(frames, list):
+                raise ValueError("unexpected ffprobe JSON layout")
+        except (ValueError, AttributeError):
+            logger.warning("ffprobe output not recognised: %r",
+                           (probe_result.get("stdout") or "")[:200])
+            self._send_result({"success": False, "error": "ffprobe output not recognised"})
+            return
+
+        frame_infos = []
+        counts = {"I": 0, "P": 0, "B": 0}
+        sizes = {"I": [], "P": [], "B": []}
+        pattern_chars = []
+        for i, f in enumerate(frames):
+            if not isinstance(f, dict):
+                continue
+            pict_type = f.get("pict_type")
+            pkt_size = f.get("pkt_size")
+            if pict_type not in ("I", "P", "B"):
+                continue
+            size = int(pkt_size) if isinstance(pkt_size, (int, str)) and str(pkt_size).isdigit() else 0
+            frame_infos.append({"index": i, "pict_type": pict_type, "size_bytes": size})
+            counts[pict_type] = counts.get(pict_type, 0) + 1
+            sizes[pict_type].append(size)
+            pattern_chars.append(pict_type)
+
+        avg_sizes = {}
+        for t in ("I", "P", "B"):
+            if sizes[t]:
+                avg_sizes[t] = sum(sizes[t]) / len(sizes[t])
+            else:
+                avg_sizes[t] = None
+
+        gop_pattern = "".join(pattern_chars[:100])
+        output_size = os.path.getsize(output_path) if os.path.isfile(output_path) else 0
+
+        self._send_json({
+            "success": True,
+            "total_frames": len(frame_infos),
+            "counts": counts,
+            "gop_pattern_sample": gop_pattern,
+            "avg_size_I": avg_sizes["I"],
+            "avg_size_P": avg_sizes["P"],
+            "avg_size_B": avg_sizes["B"],
+            "total_size_bytes": output_size,
+            "frames": frame_infos
+        })
+
+    def _handle_video_audio_tracks(self, data):
+        """Return audio track information for a source video (S2 Ex 10).
+
+        Input: {"input_video": name in VIDEOS_DIR}. Runs ffprobe -show_streams
+        filtered to audio streams and returns a clean JSON with audio_track_count
+        and list of audio tracks with index, codec, sample_rate, channels, layout, bitrate.
+        """
+        input_path = safe_video_path(data.get("input_video"))
+        if input_path is None:
+            self._send_error(400, "input_video must be a plain video file name")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+
+        # ffprobe with -select_streams a to get only audio streams
+        cmd = [
+            "ffprobe", "-v", "error", "-protocol_whitelist", "file",
+            "-select_streams", "a",
+            "-show_entries", "stream=index,codec_name,sample_rate,channels,channel_layout,bit_rate",
+            "-of", "json",
+            input_path
+        ]
+        result = self._run_ffmpeg(cmd, timeout=VIDEO_PROBE_TIMEOUT_S)
+        if not result.get("success"):
+            self._send_result(result)
+            return
+        try:
+            probe = json.loads(result.get("stdout") or "")
+            streams = probe.get("streams", [])
+            if not isinstance(streams, list):
+                raise ValueError("unexpected ffprobe JSON layout")
+        except (ValueError, AttributeError):
+            logger.warning("ffprobe output not recognised: %r",
+                           (result.get("stdout") or "")[:200])
+            self._send_result({"success": False, "error": "ffprobe output not recognised"})
+            return
+
+        audio_tracks = []
+        for s in streams:
+            if not isinstance(s, dict):
+                continue
+            index = s.get("index")
+            codec_name = s.get("codec_name")
+            sample_rate = s.get("sample_rate")
+            channels = s.get("channels")
+            channel_layout = s.get("channel_layout")
+            bit_rate = s.get("bit_rate")
+            if isinstance(index, int) and isinstance(codec_name, str):
+                audio_tracks.append({
+                    "index": index,
+                    "codec": codec_name,
+                    "sample_rate_hz": int(sample_rate) if isinstance(sample_rate, (int, str)) and str(sample_rate).isdigit() else None,
+                    "channels": int(channels) if isinstance(channels, (int, str)) and str(channels).isdigit() else None,
+                    "channel_layout": channel_layout if isinstance(channel_layout, str) else None,
+                    "bit_rate_kbps": round(int(bit_rate) / 1000, 1) if isinstance(bit_rate, (int, str)) and str(bit_rate).isdigit() else None,
+                })
+
+        self._send_json({
+            "success": True,
+            "audio_track_count": len(audio_tracks),
+            "audio_tracks": audio_tracks
+        })
 
     def _handle_video_bbb_container(self, data):
         """Cut 20 s of a source video and package video + 3 audio tracks (S2 Ex 5).

@@ -218,3 +218,66 @@ class YUVHistogramResponse(BaseModel):
     start: int = Field(..., description="Segment start in seconds")
     duration: int = Field(..., description="Segment length in seconds")
     output_file: str = Field(..., description="Generated MP4 file name with YUV histogram visualization")
+
+
+class GOPFrameInfo(BaseModel):
+    """One frame in GOP analysis (S2 Ex 9)."""
+    index: int = Field(..., description="Frame index in the inspected segment")
+    pict_type: str = Field(..., description="Picture type: 'I', 'P', or 'B'")
+    size_bytes: int = Field(..., description="Packet size in bytes (pkt_size)")
+
+
+class GOPInfoResponse(BaseModel):
+    """Response for GET /video/gop (S2 Ex 9)."""
+    filename: str = Field(..., description="Source video file name")
+    total_frames: int = Field(..., description="Total number of video frames inspected")
+    counts: dict = Field(..., description="Frame type counts: {'I': int, 'P': int, 'B': int}")
+    gop_pattern_sample: str = Field(..., description="Short string preview of frame sequence (e.g. 'IBBPBBPBBPBB...')")
+    frames: List[GOPFrameInfo] = Field(..., description="List of frames with index, pict_type, size_bytes")
+
+
+class GOPCompareParams(BaseModel):
+    """Parameters for a single GOP comparison encoding."""
+    g: int = Field(..., ge=1, le=300, description="GOP size (-g)")
+    bf: int = Field(..., ge=0, le=16, description="Max consecutive B-frames (-bf)")
+    label: Optional[str] = Field(None, description="Optional label for this combination")
+
+
+class GOPCompareResult(BaseModel):
+    """Result for one GOP parameter combination."""
+    g: int = Field(..., description="GOP size used")
+    bf: int = Field(..., description="Max B-frames used")
+    label: Optional[str] = Field(None, description="Label for this combination")
+    total_frames: int = Field(..., description="Total encoded frames")
+    counts: dict = Field(..., description="Frame type counts: {'I': int, 'P': int, 'B': int}")
+    gop_pattern_sample: str = Field(..., description="Frame sequence pattern (e.g. 'IBBPBBPBBPBB...')")
+    avg_size_I: Optional[float] = Field(None, description="Average I-frame size in bytes")
+    avg_size_P: Optional[float] = Field(None, description="Average P-frame size in bytes")
+    avg_size_B: Optional[float] = Field(None, description="Average B-frame size in bytes")
+    total_size_bytes: int = Field(..., description="Total encoded video size in bytes")
+    encoded_file: str = Field(..., description="Generated MP4 file name")
+
+
+class GOPCompareResponse(BaseModel):
+    """Response for POST /video/gop-compare (S2 Ex 9)."""
+    filename: str = Field(..., description="Source video file name")
+    start: int = Field(..., description="Segment start in seconds")
+    duration: int = Field(..., description="Segment length in seconds")
+    results: List[GOPCompareResult] = Field(..., description="Results for each parameter combination")
+
+
+class AudioTrackInfo(BaseModel):
+    """One audio track in GET /video/audio-tracks (S2 Ex 10)."""
+    index: int = Field(..., description="Stream index in the file")
+    codec: str = Field(..., description="Codec name, e.g. aac, mp3, ac3")
+    sample_rate_hz: Optional[int] = Field(None, description="Sample rate in Hz")
+    channels: Optional[int] = Field(None, description="Number of channels")
+    channel_layout: Optional[str] = Field(None, description="Channel layout, e.g. stereo, 5.1")
+    bit_rate_kbps: Optional[float] = Field(None,cription="Bitrate in kbit/s")
+
+
+class AudioTracksResponse(BaseModel):
+    """Response for GET /video/audio-tracks (S2 Ex 10)."""
+    filename: str = Field(..., description="Source video file name")
+    audio_track_count: int = Field(..., description="Number of audio tracks")
+    audio_tracks: List[AudioTrackInfo] = Field(..., description="List of audio tracks with codec, sample rate, channels, layout")
