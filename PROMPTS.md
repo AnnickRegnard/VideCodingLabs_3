@@ -63,6 +63,18 @@ Run the full test suite once. Then propose two commits: "feat(api): GET /version
 
 **Manual fixes:**
 
+### Manual fixes / how I verified it
+
+- **No code was fixed by hand.** I reviewed AI_CONTEXT.md before approving the commit and did not need to change it.
+- **Fair comparison:** I ran the exact same task prompt twice, each time after `/clear`, so the only difference was the context file. Before the "without context" run there was no CLAUDE.md in the repo or in my user folder (`$HOME\.claude\CLAUDE.md` does not exist). The only CLAUDE.md now is the one in the repo root, which imports AI_CONTEXT.md.
+- **Without context** (2 min 40 s): the endpoint returned the right version, but the agent added a local `subprocess.run(["ffmpeg", "-version"])` fallback in `services/ffmpeg_client.py` (see the diff, lines 139–168). That fallback can never work here, because the API image has no ffmpeg. It also put the endpoint directly in `app/main.py` instead of a router, returned `200` with `null` when the worker failed instead of an error, did not log the prompt in PROMPTS.md and did not propose a commit. Its changes were saved as a diff and log, then discarded with `git reset --hard`. I did not test this version myself; its working result comes from the agent's log.
+- **With context** (2 min 34 s): the agent followed AI_CONTEXT.md. It added a worker operation, a client method and a separate router (`app/routers/version.py`), returned a generic 503 on worker failure, ran the targeted tests first and then the full suite, logged the prompt and proposed a commit. **Same time, but it took 3 fewer corrections to match our conventions.**
+- **Note on the evidence:** the with-context diff also contains the without-context log files, because they were already in the folder when I saved it. They are not part of the generated change.
+- **My own verification** after rebuilding with `docker compose up --build -d`:
+  - `curl.exe http://127.0.0.1:8000/version` → `{"api_version":"1.0.0","ffmpeg_version":"5.1.9-0+deb12u1"}`
+  - `docker compose run --rm api pytest --cov=app --cov=services` → **205 passed, 87% coverage**, `app/routers/version.py` 100%.
+- **Conclusion:** the context file did not make the agent faster, but it made the result match our architecture and workflow without corrections. Most of what improved was project-specific (worker-only FFmpeg, routers, PROMPTS.md logging), not general coding quality.
+
 ## Exercise 2
 
 **Prompt(s):**
