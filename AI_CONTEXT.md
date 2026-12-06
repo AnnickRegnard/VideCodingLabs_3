@@ -10,7 +10,8 @@ does **today**. Where something is a rule for new work, it says so.
 - Python only. PEP 8, commented code, docstrings. When code is copied or adapted
   from a source, cite the URL in a comment next to it.
 - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-to-yuv`,
-  `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encode`, `POST /battle`.
+  `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encode`, `POST /battle`,
+  `GET /version`, `GET /video/list`, `POST /video/resolution`.
 - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`, `errors.py`),
   `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py`, `tests/`.
 
@@ -45,6 +46,7 @@ exactly the files it created, and the router returns the result.
   - `/encode/jpeg` – `q` int 2..31, output `.jpg/.jpeg`
   - `/encode/jpeg2000` – `compression_level` int 1..100000, output `.jp2`
   - `/metrics` – PSNR + SSIM of `distorted_file` vs `reference_file` (parsed in the worker)
+  - `/video/resize` – `input_video` from `/videos`, output `.mp4` (section 5)
 - Every file name goes through `safe_path()`: plain names only, resolved inside
   `DATA_DIR`, symlink escapes rejected. The output extension is fixed by the operation.
 - Every command gets `-protocol_whitelist file -max_pixels 25000000`; image
@@ -74,8 +76,8 @@ Worker (`ffmpeg_worker.py`):
 - JSON body ≤ 64 KB, socket timeout 10 s, ffmpeg timeout 30 s, max 4 ffmpeg
   processes (503-style "busy" after 30 s), success/failure only in responses,
   details in `docker compose logs ffmpeg`.
-- Video work will need its own output limits (`-frames:v 1` is for images) and
-  must keep a timeout and a size cap.
+- Video operations do not use `-frames:v 1` (images only); they are capped by
+  a max duration, `-fs` and their own ffmpeg timeout instead (see section 5).
 
 Containers: both run as non-root user `app` UID/GID 1000 (same in both images,
 so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
@@ -86,11 +88,15 @@ so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
 - Big Buck Bunny is on the host in `./videos/` (currently
   `big_buck_bunny_720p_h264.mov`). `videos/` and all video extensions are in
   `.gitignore` and `.dockerignore`: **never commit or bake a video into an image.**
-- S2 convention: mount `./videos` read-only at `/videos` in **both** containers;
-  outputs go to the shared volume `/data`.
-- Not done yet: `docker-compose.yml` has no `/videos` mount, and `safe_path()`
-  only accepts files inside `/data`. Reading from `/videos` needs a separate,
-  equally strict check (plain name, resolved inside `/videos`).
+- `./videos` is mounted read-only at `/videos` in **both** containers
+  (env `VIDEOS_DIR=/videos`); outputs go to the shared volume `/data`.
+- Source videos are passed by plain file name only: `safe_video_path()` in the
+  worker and `resolve_video()` in `services/ffmpeg_client.py` (same rules as
+  `safe_path()`, plus a video extension). `GET /video/list` shows the names.
+- Worker `/video/resize` (S2 Ex 2): even `width` 64..3840 / `height` 64..2160,
+  `start` 0..86400 s, `duration` 1..30 s; H.264 veryfast + AAC MP4, `-fs 200MB`,
+  ffmpeg timeout 90 s (`_run_ffmpeg(cmd, timeout=...)`), client HTTP timeout 120 s.
+  The API returns the MP4 with `FileResponse` and deletes it in a background task.
 
 ## 6. Testing
 

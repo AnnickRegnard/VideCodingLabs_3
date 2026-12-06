@@ -79,9 +79,31 @@ Run the full test suite once. Then propose two commits: "feat(api): GET /version
 
 **Prompt(s):**
 
+````text
+Exercise 2 of the S2 lab: Resolution. Statement: "Create an endpoint to change the resolution of Big Buck Bunny (FFmpeg in the backend). Free interpretation: output as you want." Follow AI_CONTEXT.md.
+
+Design (keep it small and fast):
+1. Video plumbing, done once and reused by later exercises: mount ./videos read-only at /videos in both containers in docker-compose.yml. The input video is referenced by file NAME only (e.g. big_buck_bunny_720p_h264.mov), resolved safely inside /videos (same approach as safe_path: no paths, no '..'), 404 if it doesn't exist. Add a small GET /video/list endpoint that lists the available video files, so I can see the exact names in /docs.
+2. New fixed worker operation for resizing a video: input name, target width and height (validated: even numbers, sensible range e.g. 64–3840), start time and duration (default 0 and 10 s, max 30 s), H.264 output with a fast preset (veryfast) and AAC audio copied or re-encoded, written as MP4 to the shared volume. Subprocess timeout well under the worker's limit.
+3. Client method in services/ffmpeg_client.py and an API endpoint POST /video/resolution with those parameters as query params (also accept presets like 360p/480p/720p/1080p if it's simple). Return the resulting MP4 as a file download (FileResponse) and delete the temp file afterwards (background task).
+4. Tests: API tests with the client mocked (success, invalid size, unknown video, path tricks like ../), and a worker test using a tiny 1-second lavfi testsrc clip. Never use the full movie in tests.
+5. Verify for real in compose: rebuild, call /video/list, then POST /video/resolution on Big Buck Bunny at 640x360 for 10 s; check the output resolution with ffprobe in the worker container and report file size and processing time. Save the output to videos/ (gitignored) so I can watch it.
+6. Log my prompt verbatim in PROMPTS.md → Exercise 2, add the endpoint with a curl example (use curl.exe for PowerShell) to the README Endpoints section, update the status table, run the full test suite once, and propose the commit "feat(s2-ex2): POST /video/resolution + video mounts". Wait for my OK.
+
+Time budget: this should take a few minutes. If any single command would take more than ~2 minutes, stop and tell me instead.
+````
+
 **Agent log:**
 
 **Verification:**
+
+- Targeted tests in the API container: `pytest tests/test_video_worker.py tests/test_endpoints.py -k "video or root"` → 64 passed, 1 skipped (the real-ffmpeg test; the API image has no ffmpeg).
+- Worker tests with **real ffmpeg** on a 1-second 320x240 lavfi `testsrc` clip, run once in a throwaway ffmpeg container (pytest/requests installed with apt only for that run, image unchanged):
+  `docker compose run --rm --no-deps --user root --entrypoint sh -e PYTHONPATH=/src -v "<repo>:/src:ro" ffmpeg -c "apt-get update && apt-get install -y python3-pytest python3-requests && cd /src && python3 -m pytest -p no:cacheprovider tests/test_video_worker.py"` → 25 passed (output probed as h264 128x96 + aac).
+- Live in compose: `GET /video/list` → `big_buck_bunny_720p_h264.mov` (416,751,190 bytes); `POST /video/resolution?video=big_buck_bunny_720p_h264.mov&width=640&height=360&duration=10` → HTTP 200, **579,892 bytes, 0.98 s** total (ffmpeg 0.97 s in the worker log), saved as `videos/bbb_640x360.mp4`.
+- `ffprobe` in the worker container: h264 640x360 SAR 1:1 + aac, duration 10.000 s. `/data` empty afterwards (temp file deleted).
+- The first live run also had a `data` stream (timecode track copied from the `.mov`); fixed with `-write_tmcd 0` and re-checked.
+- Error cases live: `video=../etc/passwd.mp4` → 400 `Invalid video name`; `video=nope.mov` → 404 `Video not found`.
 
 **Manual fixes:**
 

@@ -88,6 +88,17 @@ class VersionResponse(BaseModel):
     ffmpeg_version: str = Field(..., description="FFmpeg version used by the worker")
 
 
+class VideoInfo(BaseModel):
+    """One source video available in /videos (S2)."""
+    name: str = Field(..., description="File name to pass as `video`")
+    size_bytes: int = Field(..., description="File size in bytes")
+
+
+class VideoListResponse(BaseModel):
+    """Response for GET /video/list."""
+    videos: List[VideoInfo] = Field(..., description="Available source videos")
+
+
 class BattleCompressionResult(BaseModel):
     """Result for a single compression method in battle."""
     size_bytes: int = Field(..., description="Output file size in bytes")

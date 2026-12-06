@@ -14,8 +14,11 @@ services:
     environment:
       - FFMPEG_SERVICE_URL=http://ffmpeg:8080
       - SHARED_DATA_DIR=/data
+      - VIDEOS_DIR=/videos
     volumes:
       - shared_data:/data
+      # S2: source videos (Big Buck Bunny), read-only; outputs go to /data
+      - ./videos:/videos:ro
     networks:
       - practice1-network
     depends_on:
@@ -49,8 +52,11 @@ services:
     environment:
       # Same shared-volume setting as the api service; read by ffmpeg_worker.py (Ex 9, #16)
       - SHARED_DATA_DIR=/data
+      - VIDEOS_DIR=/videos
     volumes:
       - shared_data:/data
+      # S2: source videos, read-only (same mount as the api service)
+      - ./videos:/videos:ro
     networks:
       - practice1-network
     # Worker /health check via Python urllib (no curl in the image) (Ex 9, #11)

@@ -595,3 +595,193 @@ def test_ffmpeg_client_version_without_service_url(monkeypatch, tmp_path):
     monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
     with pytest.raises(RuntimeError):
         FFmpegClient(shared_data_dir=str(tmp_path)).ffmpeg_version()
+
+
+# ============================================================
+# S2 Ex 2: GET /video/list, POST /video/resolution
+# ============================================================
+
+VIDEO_CLIENT_PATCH = "app.routers.video.get_ffmpeg_client"
+
+
+@pytest.fixture
+def videos(tmp_path, monkeypatch):
+    """A fake /videos dir with one (fake) clip; returns (videos_dir, data_dir)."""
+    videos_dir = tmp_path / "videos"
+    data_dir = tmp_path / "data"
+    videos_dir.mkdir()
+    data_dir.mkdir()
+    (videos_dir / "clip.mp4").write_bytes(b"not really a video")
+    (videos_dir / "notes.txt").write_text("not a video")
+    (tmp_path / "secret.mp4").write_bytes(b"outside /videos")
+    monkeypatch.setenv("VIDEOS_DIR", str(videos_dir))
+    return videos_dir, data_dir
+
+
+def _fake_output(data_dir, content=b"fake mp4 bytes"):
+    """Stand-in for the worker's output file in the shared dir."""
+    out = data_dir / "video_resize_test.mp4"
+    out.write_bytes(content)
+    return out
+
+
+def test_video_list(videos):
+    """Only video files are listed, with their size."""
+    response = client.get("/video/list")
+    assert response.status_code == 200
+    assert response.json() == {"videos": [{"name": "clip.mp4", "size_bytes": 18}]}
+
+
+def test_video_list_missing_dir(monkeypatch, tmp_path):
+    """No /videos mount: an empty list, not an error."""
+    monkeypatch.setenv("VIDEOS_DIR", str(tmp_path / "nope"))
+    assert client.get("/video/list").json() == {"videos": []}
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_resolution_success(mock_get_client, videos):
+    """The worker output is returned as an MP4 download and deleted afterwards."""
+    _, data_dir = videos
+    out = _fake_output(data_dir)
+    mock_get_client.return_value.resize_video.return_value = out
+    response = client.post("/video/resolution",
+                           params={"video": "clip.mp4", "width": 640, "height": 360})
+    assert response.status_code == 200
+    assert response.headers["content-type"] == "video/mp4"
+    assert 'filename="clip_640x360.mp4"' in response.headers["content-disposition"]
+    assert response.content == b"fake mp4 bytes"
+    mock_get_client.return_value.resize_video.assert_called_once_with(
+        "clip.mp4", 640, 360, 0, 10)
+    assert not out.exists()   # background task removed the temp file
+
+
+@pytest.mark.parametrize("preset,size", [("360p", (640, 360)), ("480p", (854, 480)),
+                                         ("720p", (1280, 720)), ("1080p", (1920, 1080))])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_resolution_presets(mock_get_client, preset, size, videos):
+    """Presets map to fixed 16:9 sizes; start and duration are passed through."""
+    mock_get_client.return_value.resize_video.return_value = _fake_output(videos[1])
+    response = client.post("/video/resolution", params={
+        "video": "clip.mp4", "preset": preset, "start": 5, "duration": 3})
+    assert response.status_code == 200
+    mock_get_client.return_value.resize_video.assert_called_once_with(
+        "clip.mp4", *size, 5, 3)
+
+
+@pytest.mark.parametrize("params,status", [
+    ({"width": 641, "height": 360}, 400),                    # odd width
+    ({"width": 640, "height": 361}, 400),                    # odd height
+    ({"width": 640}, 400),                                   # height missing
+    ({}, 400),                                               # no size at all
+    ({"preset": "720p", "width": 640, "height": 360}, 400),  # both ways at once
+    ({"width": 32, "height": 360}, 422),                     # below 64
+    ({"width": 4000, "height": 360}, 422),                   # above 3840
+    ({"width": 640, "height": 2200}, 422),                   # above 2160
+    ({"width": "abc", "height": 360}, 422),
+    ({"preset": "4k"}, 422),                                 # unknown preset
+    ({"preset": "360p", "duration": 31}, 422),               # longer than 30 s
+    ({"preset": "360p", "duration": 0}, 422),
+    ({"preset": "360p", "start": -1}, 422),
+])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_resolution_invalid_size(mock_get_client, params, status, videos):
+    """Invalid sizes, presets or times never reach the worker."""
+    response = client.post("/video/resolution", params={"video": "clip.mp4", **params})
+    assert response.status_code == status
+    mock_get_client.return_value.resize_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_resolution_unknown_video(mock_get_client, videos):
+    """A valid name that does not exist in /videos: 404."""
+    response = client.post("/video/resolution",
+                           params={"video": "missing.mp4", "preset": "360p"})
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Video not found"}
+    mock_get_client.return_value.resize_video.assert_not_called()
+
+
+@pytest.mark.parametrize("name", [
+    "../secret.mp4", "..", ".", "/etc/passwd", "/videos/clip.mp4",
+    "sub/clip.mp4", "..\\secret.mp4", "notes.txt", "clip.mp4\x00.txt", "",
+])
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_resolution_path_tricks(mock_get_client, name, videos):
+    """Only plain video names inside /videos are accepted."""
+    response = client.post("/video/resolution", params={"video": name, "preset": "360p"})
+    assert response.status_code == 400
+    assert response.json() == {"detail": "Invalid video name"}
+    mock_get_client.return_value.resize_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_resolution_symlink_escape(mock_get_client, videos):
+    """A symlink in /videos pointing outside it is refused."""
+    videos_dir, _ = videos
+    (videos_dir / "link.mp4").symlink_to(videos_dir.parent / "secret.mp4")
+    response = client.post("/video/resolution", params={"video": "link.mp4", "preset": "360p"})
+    assert response.status_code == 400
+    assert client.get("/video/list").json()["videos"] == [
+        {"name": "clip.mp4", "size_bytes": 18}]
+    mock_get_client.return_value.resize_video.assert_not_called()
+
+
+@patch(VIDEO_CLIENT_PATCH)
+def test_video_resolution_worker_failure_is_generic(mock_get_client, videos):
+    """Worker failure: 502 with a fixed message, no internal details."""
+    mock_get_client.return_value.resize_video.side_effect = RuntimeError(
+        "FFmpeg /video/resize failed: HTTP 500 /data/video_resize_x.mp4")
+    response = client.post("/video/resolution", params={"video": "clip.mp4", "preset": "360p"})
+    assert response.status_code == 502
+    assert response.json() == {"detail": "Video processing failed"}
+
+
+def test_ffmpeg_client_resize_video_without_service_url(monkeypatch, tmp_path):
+    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
+    from services.ffmpeg_client import FFmpegClient
+    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
+    with pytest.raises(RuntimeError):
+        FFmpegClient(shared_data_dir=str(tmp_path)).resize_video("clip.mp4", 640, 360)
+
+
+@pytest.mark.parametrize("status,body,write_output", [
+    (200, {"success": True}, True),        # success: path to the output returned
+    (200, {"success": False}, False),      # worker says it failed
+    (404, {"success": False}, False),      # e.g. input not found in the worker
+    (200, {"success": True}, False),       # success but no output file
+])
+def test_ffmpeg_client_resize_video_calls_worker(tmp_path, status, body, write_output):
+    """The client sends only names and numbers; on failure no file is left."""
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+
+    def fake_post(url, json, timeout):
+        assert url == "http://ffmpeg:8080/video/resize"
+        assert json["input_video"] == "clip.mp4"
+        assert (json["width"], json["height"], json["start"], json["duration"]) == (640, 360, 2, 4)
+        assert timeout == FFmpegClient.VIDEO_HTTP_TIMEOUT_S
+        if write_output:
+            (tmp_path / json["output_file"]).write_bytes(b"mp4")
+        response = MagicMock(status_code=status)
+        response.json.return_value = body
+        return response
+
+    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
+        if write_output:
+            out = fc.resize_video("clip.mp4", 640, 360, 2, 4)
+            assert out.read_bytes() == b"mp4" and out.parent == tmp_path
+        else:
+            with pytest.raises(RuntimeError):
+                fc.resize_video("clip.mp4", 640, 360, 2, 4)
+            assert list(tmp_path.iterdir()) == []
+
+
+def test_ffmpeg_client_resize_video_unreachable(tmp_path):
+    """Connection errors become RuntimeError."""
+    import requests as real_requests
+    from services.ffmpeg_client import FFmpegClient
+    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
+    with patch("services.ffmpeg_client.requests.post",
+               side_effect=real_requests.ConnectionError("down")):
+        with pytest.raises(RuntimeError):
+            fc.resize_video("clip.mp4", 640, 360)

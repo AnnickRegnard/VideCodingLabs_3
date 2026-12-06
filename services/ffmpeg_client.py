@@ -14,6 +14,57 @@ import numpy as np
 from PIL import Image
 
 
+# ============================================================
+# S2 source videos (./videos mounted read-only at /videos)
+# ============================================================
+
+# Must match VIDEO_EXTENSIONS in ffmpeg_worker.py
+VIDEO_EXTENSIONS = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v")
+
+
+def videos_dir() -> Path:
+    """Directory with the source videos, read at call time (tests override it)."""
+    return Path(os.environ.get("VIDEOS_DIR", "/videos"))
+
+
+def list_videos() -> list:
+    """Names and sizes of the video files directly inside videos_dir()."""
+    base = videos_dir()
+    if not base.is_dir():
+        return []
+    videos = []
+    for entry in sorted(base.iterdir()):
+        if entry.name.startswith(".") or not entry.name.lower().endswith(VIDEO_EXTENSIONS):
+            continue
+        if resolve_video(entry.name, must_exist=False) is None or not entry.is_file():
+            continue   # e.g. a symlink pointing outside the directory
+        videos.append({"name": entry.name, "size_bytes": entry.stat().st_size})
+    return videos
+
+
+def resolve_video(name: str, must_exist: bool = True) -> Optional[Path]:
+    """Path of a source video given by plain file name, or None if invalid.
+
+    Same rules as safe_path() in the worker: no absolute paths, no directory
+    parts, no '..', a video extension, and the resolved path (symlinks
+    followed) directly inside videos_dir(). With must_exist, a name that is
+    valid but not an existing file raises FileNotFoundError.
+    """
+    if not isinstance(name, str) or not name or name in (".", ".."):
+        return None
+    if "/" in name or "\\" in name or "\x00" in name or os.path.isabs(name):
+        return None
+    if not name.lower().endswith(VIDEO_EXTENSIONS):
+        return None
+    base = videos_dir().resolve()
+    path = (base / name).resolve()
+    if path.parent != base:
+        return None
+    if must_exist and not path.is_file():
+        raise FileNotFoundError(name)
+    return path
+
+
 class FFmpegClient:
     """Client for communicating with the FFmpeg HTTP worker service."""
 
@@ -60,6 +111,50 @@ class FFmpegClient:
                 or not isinstance(version, str):
             raise RuntimeError(f"FFmpeg worker /version failed: HTTP {response.status_code}")
         return version
+
+    # Longer than VIDEO_FFMPEG_TIMEOUT_S (90 s) in the worker, so the worker
+    # always answers (success or timeout failure) before the client gives up
+    VIDEO_HTTP_TIMEOUT_S = 120
+
+    def resize_video(self, video: str, width: int, height: int,
+                     start: int = 0, duration: int = 10) -> Path:
+        """Re-encode a segment of a source video at width x height (S2 Ex 2).
+
+        Calls the worker's fixed /video/resize operation. The output MP4 is
+        written to the shared data dir under a uuid name; the caller must
+        delete the returned file when done. On failure no file is left.
+
+        Raises:
+            RuntimeError: worker not configured, unreachable or failing.
+        """
+        if not self.base_url:
+            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
+        output_filename = f"video_resize_{uuid.uuid4().hex}.mp4"
+        output_path = self.shared_data_dir / output_filename
+        try:
+            response = requests.post(
+                f"{self.base_url}/video/resize",
+                json={"input_video": video, "output_file": output_filename,
+                      "width": width, "height": height,
+                      "start": start, "duration": duration},
+                timeout=self.VIDEO_HTTP_TIMEOUT_S,
+            )
+            try:
+                result = response.json()
+            except ValueError:
+                result = {}
+            if response.status_code != 200 or not result.get("success"):
+                raise RuntimeError(f"FFmpeg /video/resize failed: HTTP "
+                                   f"{response.status_code} {result.get('error')}")
+            if not output_path.is_file() or output_path.stat().st_size == 0:
+                raise RuntimeError("FFmpeg /video/resize produced no output")
+            return output_path
+        except requests.RequestException as e:
+            self._cleanup(output_filename)
+            raise RuntimeError(f"FFmpeg worker /video/resize unreachable: {e}") from e
+        except Exception:
+            self._cleanup(output_filename)
+            raise
 
     def _save_temp_image(self, img_array: np.ndarray, prefix: str = "input") -> str:
         """Save image array to shared data directory, return filename."""

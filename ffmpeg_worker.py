@@ -68,18 +68,35 @@ PIX_FMT_BY_SUBSAMPLING = {
     "4:2:0": "yuv420p",
 }
 
+# S2 videos: source files are read from VIDEOS_DIR (./videos mounted
+# read-only), outputs are written to DATA_DIR like every other operation.
+VIDEOS_DIR = os.environ.get("VIDEOS_DIR", "/videos")
+VIDEO_EXTENSIONS = (".mp4", ".mov", ".mkv", ".avi", ".webm", ".m4v")
+
+# POST /video/resize (S2 Ex 2). Video outputs cannot use OUTPUT_LIMITS
+# (-frames:v 1 is for images): they are capped by duration and file size
+# instead, and ffmpeg gets a longer timeout than the image operations.
+VIDEO_WIDTH_MIN, VIDEO_WIDTH_MAX = 64, 3840
+VIDEO_HEIGHT_MIN, VIDEO_HEIGHT_MAX = 64, 2160
+VIDEO_START_MAX_S = 86_400          # seek at most 24 h into the source
+VIDEO_DURATION_MIN_S, VIDEO_DURATION_MAX_S = 1, 30
+VIDEO_MAX_OUTPUT_BYTES = 200 * 1024 * 1024
+# 30 s of 4K output with x264 veryfast on 2 CPUs stays well below this; the
+# API client waits longer than this (VIDEO_HTTP_TIMEOUT_S in the client)
+VIDEO_FFMPEG_TIMEOUT_S = 90
+
 # GET /version: the version token from the first line of `ffmpeg -version`
 # ("ffmpeg version 5.1.6-0+deb12u1 Copyright ..."). Only a short token made of
 # these characters is ever sent back, never ffmpeg's raw output (Ex 10, H).
 FFMPEG_VERSION_RE = re.compile(r"^ffmpeg version ([A-Za-z0-9.+~_:-]{1,64})(?=\s|$)")
 
 
-def safe_path(name):
-    """Map a client-supplied file name to a path inside DATA_DIR, or None.
+def _plain_name_in(base_dir, name):
+    """Map a plain file name to a path directly inside base_dir, or None.
 
     Only plain file names are accepted (Ex 10, B): no absolute paths, no
     directory parts, no '..', and the resolved path (symlinks followed)
-    must still be inside DATA_DIR.
+    must still be inside base_dir.
     """
     if not isinstance(name, str) or not name or name in (".", ".."):
         return None
@@ -87,11 +104,26 @@ def safe_path(name):
         return None
     if name != os.path.basename(name):
         return None
-    base = os.path.realpath(DATA_DIR)
+    base = os.path.realpath(base_dir)
     path = os.path.realpath(os.path.join(base, name))
     if os.path.dirname(path) != base:
         return None
     return path
+
+
+def safe_path(name):
+    """Map a client-supplied file name to a path inside DATA_DIR, or None."""
+    return _plain_name_in(DATA_DIR, name)
+
+
+def safe_video_path(name):
+    """Map a source video name to a path inside VIDEOS_DIR, or None (S2).
+
+    Same rules as safe_path, plus the name must have a video extension.
+    """
+    if not isinstance(name, str) or not name.lower().endswith(VIDEO_EXTENSIONS):
+        return None
+    return _plain_name_in(VIDEOS_DIR, name)
 
 
 def parse_metric(metric, stderr):
@@ -189,6 +221,8 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._handle_encode_jpeg2000(data)
         elif path == "/metrics":
             self._handle_metrics(data)
+        elif path == "/video/resize":
+            self._handle_video_resize(data)
         else:
             self._send_error(404, f"Unknown endpoint: {path}")
 
@@ -370,6 +404,63 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             metrics[metric] = parse_metric(metric, result.get("stderr", ""))
         self._send_json({"success": True, **metrics})
 
+    def _handle_video_resize(self, data):
+        """Change the resolution of a segment of a source video (S2 Ex 2).
+
+        Input: a video name in VIDEOS_DIR; output: an .mp4 name in DATA_DIR.
+        Only validated ints reach the command: width/height (even, so
+        yuv420p H.264 can encode them), start and duration in seconds.
+        """
+        width = self._int_param(data, "width", VIDEO_WIDTH_MIN, VIDEO_WIDTH_MAX)
+        if width is None:
+            return
+        height = self._int_param(data, "height", VIDEO_HEIGHT_MIN, VIDEO_HEIGHT_MAX)
+        if height is None:
+            return
+        if width % 2 or height % 2:
+            self._send_error(400, "width and height must be even")
+            return
+        start = self._int_param({"start": data.get("start", 0)}, "start",
+                                0, VIDEO_START_MAX_S)
+        if start is None:
+            return
+        duration = self._int_param({"duration": data.get("duration", 10)}, "duration",
+                                   VIDEO_DURATION_MIN_S, VIDEO_DURATION_MAX_S)
+        if duration is None:
+            return
+
+        input_name = data.get("input_video")
+        output_name = data.get("output_file")
+        if not isinstance(output_name, str) or not output_name.lower().endswith(".mp4"):
+            self._send_error(400, "output_file must end with .mp4")
+            return
+        input_path = safe_video_path(input_name)
+        output_path = safe_path(output_name)
+        if input_path is None or output_path is None:
+            self._send_error(400, "File names must be plain names inside the video/shared directory")
+            return
+        if not os.path.isfile(input_path):
+            self._send_error(404, "Input video not found")
+            return
+
+        # -ss/-t before -i: fast input seeking, only the segment is decoded.
+        # Only the first video and (if any) first audio stream are kept.
+        # setsar=1: the output has exactly the requested pixel size and
+        # square pixels (no stretching hidden in the sample aspect ratio).
+        cmd = [
+            "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
+            "-ss", str(start), "-t", str(duration), "-i", input_path,
+            "-map", "0:v:0", "-map", "0:a:0?",
+            "-vf", f"scale={width:d}:{height:d},setsar=1",
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+            "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "128k",
+            # no timecode (tmcd) data track copied over from .mov sources
+            "-movflags", "+faststart", "-write_tmcd", "0",
+            "-fs", str(VIDEO_MAX_OUTPUT_BYTES), output_path,
+        ]
+        self._send_result(self._run_ffmpeg(cmd, timeout=VIDEO_FFMPEG_TIMEOUT_S))
+
     def _handle_version(self):
         """Report the installed ffmpeg version.
 
@@ -387,8 +478,11 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             return
         self._send_json({"success": True, "ffmpeg_version": version})
 
-    def _run_ffmpeg(self, cmd):
-        """Run ffmpeg command and return result dict."""
+    def _run_ffmpeg(self, cmd, timeout=FFMPEG_TIMEOUT_S):
+        """Run ffmpeg command and return result dict.
+
+        timeout: seconds before ffmpeg is killed (videos use a longer one).
+        """
         # Log the exact command, its return code and duration (Ex 10).
         # shlex.join quotes each argument so the log line is unambiguous.
         start = time.monotonic()
@@ -406,7 +500,7 @@ class FFmpegHandler(BaseHTTPRequestHandler):
                 # errors="replace": undecodable ffmpeg output can no longer
                 # raise UnicodeDecodeError in the handler (Ex 10, D)
                 text=True, errors="replace",
-                timeout=FFMPEG_TIMEOUT_S,
+                timeout=timeout,
                 cwd=DATA_DIR
             )
             logger.info(
@@ -429,7 +523,7 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             )
             return {
                 "success": False,
-                "error": f"FFmpeg timeout ({FFMPEG_TIMEOUT_S}s)",
+                "error": f"FFmpeg timeout ({timeout}s)",
                 "command": " ".join(cmd)
             }
         except Exception as e:
