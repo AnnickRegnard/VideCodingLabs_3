@@ -124,6 +124,12 @@ so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
 - When processing Big Buck Bunny, work on short segments (a few seconds, e.g.
   `-ss`/`-t`) unless the exercise needs more. Avoid any command that takes more than ~2 minutes.
 - Propose a commit message and **wait for the user's OK** before committing.
+- At the end of every exercise, in PROMPTS.md under that exercise's '### Agent log'
+  subsection, add the link `- [Full Claude Code conversation for exercise N](docs/agent_logs/exNN_<short-name>_log.txt)`
+  using the exercise number (two digits) and a short name for the exercise
+  (e.g. ex03_chroma_log.txt). Tell the user the exact file name so they can save
+  it with /export. Include that log file in the exercise's commit if it exists by
+  the time the user approves the commit.
 - Anything that must be written by a human (e.g. the Exercise 9 paragraph) is left
   as a placeholder like `_TODO (human): ..._`. Never write it.
 - Don't change code that the task doesn't need.
