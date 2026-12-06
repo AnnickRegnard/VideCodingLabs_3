@@ -208,6 +208,8 @@ Time budget: a few minutes. If any single command would take more than ~2 minute
 
 ## Exercise 6
 
+> **Note:** From Exercise 6 onward, the AI coding agent is **opencode** (not Claude Code). The prompts for each exercise are prepared in **Gemini**, and the full agent conversation logs are exported to `docs/agent_logs/`.
+
 **Prompt(s):**
 
 **Agent log:**

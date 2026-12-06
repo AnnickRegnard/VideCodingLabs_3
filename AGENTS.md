@@ -1,0 +1,1 @@
+This project uses AI_CONTEXT.md for project rules. Load it at the start of every session: @AI_CONTEXT.md
