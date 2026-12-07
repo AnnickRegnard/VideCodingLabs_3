@@ -1,0 +1,1474 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~\Documents\VideoCoding\Lab3\VideCodingLabs_3
+
+
+❯ /clear                                                                        
+
+❯ Final hand-in pass.                                                           
+                                                                                
+  1. For PROMPTS.md "Manual fixes" in Exercises 5, 6, 7, 8, 9 and 10: replace   
+  the empty/TODO placeholders (and add the missing section in Exercise 9) with  
+  a DRAFT built only from what the agent logs and the docs show was verified or 
+  corrected (commands run, outputs checked, bugs found and fixed, e.g. the      
+  wrong first command in Ex 7). Write it in first person plural ("we            
+  checked…"), and start each one with "<!-- REVIEW -->" so I can find them.     
+  Don't invent checks that aren't in the logs.                                  
+  2. Search the whole repo for leftover placeholders: TODO, HUMAN, PLACEHOLDER, 
+  "Draft", "N/A (not executed)", [ ] brackets meant to be filled. List every    
+  hit with file and line.                                                       
+  3. Run the full test suite in Docker once and report passed/skipped/coverage. 
+  Update the numbers in the README if they differ.                              
+  4. Check git status is clean apart from this work and propose the commit      
+  "docs(s2): manual fixes and final hand-in check". Wait for my OK.             
+
+  Read 1 file, ran 2 shell commands (ctrl+o to expand)
+
+● Logs 6–9 are short; I'll read them fully.
+
+  Read 5 files, ran 4 shell commands (ctrl+o to expand)
+
+● Status: I've read the agent logs for Ex 5–10. Next I'll write the drafts, then
+  search for placeholders and run the tests.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● Now writing the drafts.
+
+● Update(PROMPTS.md)
+  ⎿  Added 8 lines
+      206 
+      207  **Manual fixes:**
+      208 
+      209 +<!-- REVIEW -->                                               
+      210 +- We checked the source audio before choosing bitrates (`GET /
+          +video/info`: AAC LC 5.1, 48 kHz, 437.6 kbit/s), so MP3 stereo 
+          +96k is really lower than the source.                          
+      211 +- We checked with a test mux that this ffmpeg build (5.1.9) ac
+          +cepts MP3 and AC3 inside an MP4, so no codec workaround was ne
+          +eded.                                                         
+      212 +- The real-ffmpeg worker test showed that the track titles wer
+          +e missing from the output: ffmpeg 5.1's mp4 muxer drops a per-
+          +stream `title` tag (also with `-movflags use_metadata_tags` an
+          +d with `.mov`). We stored the names in `handler_name` instead 
+          +and changed the ffprobe summary to `stream_tags=handler_name`.
+      213 +- We kept AC3 at 5.1 / 384k instead of the 192k in our prompt 
+          +(192k over 6 channels is only 32k per channel).               
+      214 +- We checked the final file with ffprobe ([docs/ex05_ffprobe_o
+          +utput.txt](docs/ex05_ffprobe_output.txt): 20.02 s, 4 streams, 
+          +only the first audio track default) and with `GET /video/info`
+          + (20.017 s, 4 streams, 480 frames), and checked that `start=58
+          +0` is rejected with 400 and that `/data` was empty afterwards.
+      215 +- The log shows no code edited by hand after the agent's run. 
+      216 +                                                              
+      217  ## Exercise 6
+      218 
+      219  > **Note:** From Exercise 6 onward, the AI coding agent is **o
+           pencode** (not Claude Code). The prompts for each exercise are
+            prepared in **Gemini**, and the full agent conversation logs
+           are exported to `docs/agent_logs/`.
+
+● Update(PROMPTS.md)
+  ⎿  Added 5 lines, removed 1 line
+      265 
+      266  **Manual fixes:**
+      267 
+      268 -- _TODO (human): any manual fixes here_                       
+      268 +<!-- REVIEW -->                                               
+      269 +- We checked the endpoint live on `bbb_20s.mp4` (4 tracks: h26
+          +4 + aac + mp3 + ac3, saved as [docs/ex06_tracks_response.json]
+          +(docs/ex06_tracks_response.json)) and on the original `.mov` (
+          +2 tracks: the tmcd data stream has no codec name and is skippe
+          +d), plus the 404/400 error cases.                             
+      270 +- The real-ffprobe worker test (`test_video_tracks_real_ffprob
+          +e`) was only skipped in the API container; the log does not sh
+          +ow it being run in the ffmpeg container.                      
+      271 +- The agent-log link pointed to a `.md` file while the log is 
+          +a `.txt`; we fixed the link in the hand-in pass (commit `cf803
+          +56`). The log itself was added in a separate commit (`063cb94`
+          +).                                                            
+      272 +- The log shows no code edited by hand.                       
+      273 
+      274  ## Exercise 7
+      275 
+
+● Update(PROMPTS.md)
+  ⎿  Added 6 lines, removed 1 line
+      347 
+      348  **Manual fixes:**
+      349 
+      350 -- _TODO (human): any manual fixes here_                       
+      350 +<!-- REVIEW -->                                               
+      351 +- The first command was wrong: the targeted tests passed (43 p
+          +assed, 1 skipped) because `FakeFFmpeg` only records the argume
+          +nts, but the first live call returned 502. We read `docker com
+          +pose logs ffmpeg`, which showed `Option 'mb_type' not found` (
+          +ffmpeg 5.1's `codecview` has no `mb_type`).                   
+      352 +- Fix: the filter became `scale=iw*2:ih*2,codecview=mv=pf+bf+b
+          +b:qp=1`; we rebuilt only the ffmpeg image and ran the live cal
+          +l again → HTTP 200.                                           
+      353 +- We checked both outputs (5 s of `bbb_20s.mp4` and of the `.m
+          +ov`) with ffprobe in the worker: 5.00 s, h264 2560x1440, aac. 
+      354 +- The log only shows the ffprobe check, not that we looked at 
+          +the frames, and no Ex 7 evidence file was saved in `docs/` (it
+          +em 3 of the prompt).                                          
+      355 +- The agent-log link pointed to a `.md` file while the log is 
+          +a `.txt`; we fixed the link in the hand-in pass (commit `cf803
+          +56`).                                                         
+      356 
+      357  ## Exercise 8
+      358 
+
+● Update(PROMPTS.md)
+  ⎿  Added 4 lines, removed 1 line
+      432 
+      433  **Manual fixes:**
+      434 
+      435 -- _TODO (human): any manual fixes here_                       
+      435 +<!-- REVIEW -->                                               
+      436 +- The first command was wrong and needed two fixes, both found
+          + from live 502 answers and `docker compose logs ffmpeg`: (1) `
+          +Option 'mode' not found` → `display_mode=2:levels_mode=0:compo
+          +nents=7`; (2) `could not choose their formats` → `format=yuv42
+          +0p` before `histogram`. We rebuilt the ffmpeg image after each
+          + fix.                                                         
+      437 +- We checked the final output with ffprobe in the worker (5.00
+          + s, h264 256x636, aac) and extracted a frame at 2 s as [docs/s
+          +creenshots/ex08_yuv_histogram.png](docs/screenshots/ex08_yuv_h
+          +istogram.png).                                                
+      438 +- The worker test `test_video_yuv_histogram_builds_fixed_comma
+          +nd` still asserted the first filter (`mode=waveform`), so it f
+          +ailed at the Ex 8 commit `db7bddb`, although the Ex 8 run repo
+          +rted a green suite. We found this during the Exercise 10 battl
+          +e review (AI B hit the failure at `db7bddb`); the assertions h
+          +ad been updated to the final filter in commit `8a5616a` (Ex 9 
+          +log: "Histogram test assertion updated to match actual filter 
+          +args").                                                       
+      439 
+      440  ## Exercise 9
+      441 
+
+● Update(PROMPTS.md)
+  ⎿  Added 8 lines
+      480    - Best compression: g=30, bf=2 (356,875 bytes, 23.4% smaller
+            than g=12,bf=0 baseline)
+      481  - Error cases live: `video=nope.mp4` → 404; `video=../etc/pass
+           wd.mp4` → 400; invalid combinations → 400
+      482 
+      483 +**Manual fixes:**                                             
+      484 +                                                              
+      485 +<!-- REVIEW -->                                               
+      486 +- We checked `GET /video/gop` live on 3 s of `bbb_20s.mp4` (69
+          + frames: 2 I, 27 P, 40 B) and ran `POST /video/gop-compare` wi
+          +th (g=12, bf=0), (g=12, bf=2) and (g=30, bf=2); the results ar
+          +e in [docs/ex09_gop_comparison.json](docs/ex09_gop_comparison.
+          +json) and [docs/ex09_gop_comparison.md](docs/ex09_gop_comparis
+          +on.md).                                                       
+      487 +- The agent needed several test fixes before the suite was gre
+          +en: a missing `json` import in `tests/test_endpoints.py`, the 
+          +client check for a dict result, a worker test parametrization,
+          + `TempPathFactory` → `tmp_path`, a duplicate test function, an
+          +d the stale Ex 8 histogram assertion (see Exercise 8).        
+      488 +- Exercises 9 and 10 were committed together in `8a5616a`, inc
+          +luding this exercise's agent log.                             
+      489 +- We wrote the paragraph below ourselves without AI, revised i
+          +t in commit `c733035`, and in the hand-in pass (`cf80356`) it 
+          +was copied word for word into [docs/ex09_gop_comparison.md](do
+          +cs/ex09_gop_comparison.md) in place of the placeholder.       
+      490 +                                                              
+      491  **Paragraph without AI:**
+      492  Looking at the three configurations tested on the Big Buck Bun
+           ny clip there is a clear difference in size between the frame
+           types. The I-frames are the largest since they contain the com
+           plete intra-coded images. The P-frames are smaller because of
+           the forward temporal prediction. And the B-frames are the smal
+           lest since they use bidirectional prediction. Using B-frames (
+           g=12, bf=2) reduces the file size by 11.2% (from 466,187 bytes
+            to 413,813 bytes) compared with bf=0. This is because B-frame
+           s usually need fewer bits to encode than P-frames. Increasing
+           the maximum GOP length from g=12 to g=30 (bf=2) reduces the fi
+           le size even more to 356,875 bytes. This is a 23.4% decrease c
+           ompared with the original configuration. Since fewer I-frames
+           are used, the encoder relies more on predicting between frames
+           , resulting in a smaller file.
+      493 
+
+● Now logging this prompt in the Bonus (hand-in) section.
+
+● Update(PROMPTS.md)
+  ⎿  Added 12 lines
+      577  6. Start Docker if needed, run the full test suite once in thi
+           s repo, and propose the commit "docs(s2): fix links, ex9 parag
+           raph in report, AI_CONTEXT.md update, bonus". Wait for my OK.
+      578  ````
+      579 
+      580 +Final hand-in pass:                                           
+      581 +                                                              
+      582 +````text                                                      
+      583 +Final hand-in pass.                                           
+      584 +                                                              
+      585 +1. For PROMPTS.md "Manual fixes" in Exercises 5, 6, 7, 8, 9 an
+          +d 10: replace the empty/TODO placeholders (and add the missing
+          + section in Exercise 9) with a DRAFT built only from what the 
+          +agent logs and the docs show was verified or corrected (comman
+          +ds run, outputs checked, bugs found and fixed, e.g. the wrong 
+          +first command in Ex 7). Write it in first person plural ("we c
+          +hecked…"), and start each one with "<!-- REVIEW -->" so I can 
+          +find them. Don't invent checks that aren't in the logs.       
+      586 +2. Search the whole repo for leftover placeholders: TODO, HUMA
+          +N, PLACEHOLDER, "Draft", "N/A (not executed)", [ ] brackets me
+          +ant to be filled. List every hit with file and line.          
+      587 +3. Run the full test suite in Docker once and report passed/sk
+          +ipped/coverage. Update the numbers in the README if they diffe
+          +r.                                                            
+      588 +4. Check git status is clean apart from this work and propose 
+          +the commit "docs(s2): manual fixes and final hand-in check". W
+          +ait for my OK.                                                
+      589 +````                                                          
+      590 +                                                              
+      591  **Agent log:**
+      592 
+      593  - [Full Claude Code conversation for the bonus / hand-in fixes
+           ](docs/agent_logs/bonus_handin_fixes_log.txt)
+      594 +- [Full Claude Code conversation for the final hand-in check](
+          +docs/agent_logs/final_handin_check_log.txt)                   
+      595 
+      596  **Verification:**
+      597 
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+● Placeholder search done. Now the full test suite (once).
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● I've written the five Manual-fixes drafts, finished the placeholder search and
+  run the tests. Nothing is committed yet.
+
+  1. Manual-fixes drafts (PROMPTS.md)
+
+  Each draft starts with <!-- REVIEW --> and only uses what the agent logs, the
+  docs and git history show.
+
+  - Ex 5: we checked the source audio and that MP4 accepts MP3/AC3. The
+    real-ffmpeg test showed the track titles were missing, so we switched to
+    handler_name. AC3 stayed at 5.1 / 384k instead of 192k. Lists the ffprobe
+    and /video/info checks, the start=580 → 400 case and that /data was empty.
+  - Ex 6: live checks on bbb_20s.mp4 and the .mov. The real-ffprobe test was
+    never run in the ffmpeg container. The log link was fixed from .md to .txt.
+  - Ex 7: the unit tests passed even though the first command was wrong. The
+    first live call returned 502, the worker logs showed mb_type not found, and
+    we fixed the filter to qp=1. It also says that no Ex 7 evidence file was 
+    saved in docs/, although the prompt asked for one, and that the log doesn't
+    show anyone looking at the frames.
+  - Ex 8: two filter fixes, both found from live 502 answers. It also says the
+    histogram worker test was failing at the Ex 8 commit db7bddb, even though
+    the Ex 8 run reported all tests passing. It was fixed in 8a5616a.
+  - Ex 9: I added the missing section. It covers the live GOP checks, the
+    agent's six test fixes, that Ex 9 and Ex 10 were committed together, and
+    where the paragraph went.
+  - Ex 10: not changed. Its Manual fixes section already has your bullets and no
+    placeholder.
+
+  I also logged this prompt verbatim under Bonus, with a link to
+  docs/agent_logs/final_handin_check_log.txt.
+
+  2. Leftover placeholders
+
+  Real leftover:
+  - PROMPTS.md:604: Bonus → Manual fixes still says _TODO (human): any manual 
+    fixes here_. You didn't ask me to fill it, so I left it.
+
+  Hits that are fine: they quote a placeholder or describe the rule, and aren't
+  one.
+  - AI_CONTEXT.md:181: the rule about _TODO (human)_ placeholders.
+  - PROMPTS.md 448, 459, 461, 523, 524, 525, 573, 585, 586: inside your verbatim
+    prompts.
+  - docs/ex10_prompt_battle.md:17: inside the verbatim prompt there.
+  - docs/ex10_prompt_battle.md:42: describes AI B leaving _TODO (human)_ parts.
+  - tests/test_security.py 468, 475, 482, 670: Python lists like [PIXEL] * n,
+    not placeholders.
+  - docs/agent_logs/*: hits only in recorded conversations and the diff, which
+    shouldn't be edited.
+
+  There are no "N/A (not executed)" hits, no empty [ ] boxes, and no Draft label
+  left in the Ex 10 verdict.
+
+  Not placeholders, but out of date:
+  - docs/ex10_prompt_battle.md:99 says AI A "Fixed schema typo", and the verdict
+    at line 60 says the cription typo "is still in the code". Both are now
+    wrong, because commit dd45cf5 fixed it. I didn't change them because the
+    verdict is your text.
+  - docs/ex09_gop_comparison.md has an AI-written "Observations" section
+    (numbers plus short comments) above your paragraph. You may want to check it
+    fits the Ex 9 no-AI rule.
+
+  3. Tests
+
+  docker compose run --rm api pytest --cov=app --cov=services gives 650 passed, 
+  8 skipped, 92 % coverage (2 min 2 s). These match the last numbers in
+  PROMPTS.md. The README doesn't list test numbers, so I didn't change it.
+
+  4. Git status and commit
+
+  Only PROMPTS.md is modified. The log file
+  docs/agent_logs/final_handin_check_log.txt doesn't exist yet: save this
+  conversation there with /export docs/agent_logs/final_handin_check_log.txt and
+  I'll include it in the commit.
+
+  Proposed commit:
+  docs(s2): manual fixes and final hand-in check
+
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  Should I go ahead and commit?
+
+✻ Cogitated for 4m 30s · done 3:34 PM
+
+❯ Don't commit yet. First:                                                      
+  1. Ex 7 evidence: generate the motion-vectors video again with our endpoint   
+  on bbb_20s.mp4 (a few seconds is enough), save it to videos/ (gitignored),    
+  and extract 3 frames from it as PNGs into docs/screenshots/ (e.g.             
+  ex07_motion_vectors_1.png…3.png, choose frames with visible motion, keep each 
+  under ~500 KB). Link them in PROMPTS.md → Exercise 7 and in the README. Also  
+  check that PROMPTS.md → Exercise 7 clearly shows the FIRST command the AI     
+  gave and what was wrong with it (mb_type not found → fixed); if it's not      
+  explicit, add it from the Ex 7 log.                                           
+  2. Ex 8: check that the required screenshot of the YUV histogram exists in    
+  docs/screenshots/ and is linked. If not, extract one frame from the histogram 
+  endpoint output the same way.                                                 
+  3. Ex 6: run the real-ffprobe worker test in the ffmpeg container now, and    
+  update the Ex 6 manual-fixes draft with the result.                           
+  4. In docs/ex09_gop_comparison.md, label the "Observations" section clearly   
+  as "AI-generated observations (numbers from the JSON)" so it's obviously      
+  separate from our paragraph written without AI.                               
+  5. In docs/ex10_prompt_battle.md, update the two outdated facts only (line    
+  ~99 and the typo sentence in the verdict at ~60): the typo was NOT fixed by   
+  AI A; we found it during the battle review and fixed it in dd45cf5. Don't     
+  change anything else in the verdict.                                          
+     I'll tell you when I've looked at the frames myself.                       
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Ex 8 screenshot exists and is linked in README (lines 193, 263). Generating
+  the Ex 7 video now.
+
+  Ran 1 shell command · 1 failed (ctrl+o to expand)
+
+● The endpoint returns 502 immediately. Checking the worker log:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The running worker doesn't know /video/motion-vectors. Checking whether the
+  code or just the running image is out of date:
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● The ffmpeg container is running an image from 38 hours ago, before the Ex 6–10
+  commits, so its worker only knows routes up to /video/bbb-container. I'm
+  rebuilding just the ffmpeg image now. · summary
+
+  Ran 2 shell commands · 1 failed (ctrl+o to expand)
+
+● The upload returned HTTP 200 in 6.0 s and /data is empty afterwards. I'm now
+  picking the largest P/B frames from different parts of the clip, since
+  high-motion frames will have the most arrows. · summary
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● Bash(cd "C:/Users/annic/Documents/VideoCoding/Lab3/VideCodingLabs_3" && export
+      MSYS_NO_PATHCONV=1 && i=1; for t in 1.0 2.0 3.0; do docker compose exec
+      -T ffmpeg ffmp…)
+  ⎿  total 6124
+     -rw-r--r-- 1 annic 197609 2075376 Dec  7 15:37 ex07_motion_vectors_1.p
+     ng
+     … +5 lines (ctrl+o to expand)
+  ⎿  3 files changed (binary, mode only, too large, or hidden by a Read 
+     rule)
+     docs\screenshots\ex07_motion_vectors_1.png
+     docs\screenshots\ex07_motion_vectors_2.png
+     docs\screenshots\ex07_motion_vectors_3.png
+  ⎿  (timeout 3m)
+
+● About 2 MB each, far over the limit. Let me look at one before choosing how to
+  shrink them:
+
+  Read 1 file (ctrl+o to expand)
+
+● No arrows or QP overlay are visible in this frame. This is a real finding, so
+  I'm checking the worker's command before going any further:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The worker never passes the export flag to the decoder, so codecview has no
+  motion vectors to draw. I'm confirming that with a short manual run in the
+  worker container. · summary
+
+  Read 2 files, ran 1 shell command (ctrl+o to expand)
+
+● Motion vectors only showed up with -flags2 +export_mvs and codecview, not on
+  the current Ex 7 endpoint, so the ffprobe-only check missed that. I'm deleting
+  the three misleading PNGs and will do items 2–5, leaving the Ex 7 code fix to
+  you. · summary
+
+● Bash(cd "C:/Users/annic/Documents/VideoCoding/Lab3/VideCodingLabs_3" && rm
+      docs/screenshots/ex07_motion_vectors_{1,2,3}.png && ls docs/screenshots;
+      file docs/screens…)
+  ⎿  ex08_yuv_histogram.png
+     docs/screenshots/ex08_yuv_histogram.png: PNG image data, 256 x 636, 8-
+     bit/color RGB, non-interlaced
+     … +14 lines (ctrl+o to expand)
+  ⎿  3 files changed (binary, mode only, too large, or hidden by a Read 
+     rule)
+     docs\screenshots\ex07_motion_vectors_1.png (deleted)
+     docs\screenshots\ex07_motion_vectors_2.png (deleted)
+     docs\screenshots\ex07_motion_vectors_3.png (deleted)
+
+  Read 1 file (ctrl+o to expand)
+
+● The Ex 8 screenshot is done and linked from the README and the draft, so item
+  2 is complete. Item 3, the real-ffmpeg worker tests, is next, run in a
+  throwaway ffmpeg container using the same recipe as Ex 2. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The Ex 6 test test_video_tracks_real_ffprobe passes. The Ex 8 histogram test
+  fails because it expects a 640 px output while the filter produces 256 px, so
+  the test is wrong rather than the code. I'm also noting that
+  test_video_motion_vectors_real_ffmpeg passes but would not catch missing
+  vectors, and I'm updating the Ex 6 draft next. · summary
+
+● Update(PROMPTS.md)
+  ⎿  Added 1 line, removed 1 line
+      267 
+      268  <!-- REVIEW -->
+      269  - We checked the endpoint live on `bbb_20s.mp4` (4 tracks: h26
+           4 + aac + mp3 + ac3, saved as [docs/ex06_tracks_response.json]
+           (docs/ex06_tracks_response.json)) and on the original `.mov` (
+           2 tracks: the tmcd data stream has no codec name and is skippe
+           d), plus the 404/400 error cases.
+      270 -- The real-ffprobe worker test (`test_video_tracks_real_ffprob
+          -e`) was only skipped in the API container; the log does not sh
+          -ow it being run in the ffmpeg container.                      
+      270 +- The real-ffprobe worker test (`test_video_tracks_real_ffprob
+          +e`) was only skipped in the API container during Ex 6. In the 
+          +final hand-in check we ran it in a throwaway ffmpeg container 
+          +(same command as Exercise 2, `-k real`): **passed**.          
+      271  - The agent-log link pointed to a `.md` file while the log is
+           a `.txt`; we fixed the link in the hand-in pass (commit `cf803
+           56`). The log itself was added in a separate commit (`063cb94`
+           ).
+      272  - The log shows no code edited by hand.
+      273 
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● No Python on the host, so I'll use the Edit tool:
+
+● Update(docs\ex09_gop_comparison.md)
+  ⎿  Added 1 line, removed 1 line
+      19  - **g=12, bf=2**: `IBPPPPPPPPPIBBPBPBPBBPPIBBPBPBPBPBPIBBPBBPPB
+          PBPIBBPBPBPBBPPIBBPBBPBBPBPI`
+      20  - **g=30, bf=2**: `IBPIPPBPPBPBBPBBPBPBBPPBPBPBPBPBPIPBBPBBPBPB
+          PBPBPBPBPBPBBPBBPBPIBBPBPBPP`
+      21 
+      22 -## Observations                                                
+      22 +## AI-generated observations (numbers from the JSON)           
+      23 
+      24  1. **Increasing GOP size (g=12 → g=30) with bf=2**: Reduces I-f
+          rame count from 7 to 4, total size drops from 414 KB to 357 KB
+          (-13.8% vs g=12, bf=2), and I-frames also become smaller (20.9
+          KB → 16.3 KB average).
+      25 
+
+● Update(docs\ex10_prompt_battle.md)
+  ⎿  Added 1 line, removed 1 line
+       97  ## Manual Fixes
+       98 
+       99  - **Fixed test parametrization**: Worker test for bad output h
+           andling needed `expect_success` parameter to handle case where
+            invalid `pict_type`/`codec_name` is gracefully skipped (retur
+           ns empty list instead of error)
+      100 -- **Fixed schema typo**: `cription` → `description` in `AudioT
+          -rackInfo.bit_rate_kbps` field                                 
+      100 +- **Schema typo not fixed by AI A**: `cription` → `description
+          +` in `AudioTrackInfo.bit_rate_kbps` was listed as fixed but wa
+          +s still in the code; we found it during the battle review and 
+          +fixed it in `dd45cf5`                                         
+      101  - **Fixed ffprobe command assertion**: Worker test now checks
+           `cmd[-1]` instead of `cmd[cmd.index("-i") + 1]` since ffprobe
+           doesn't use `-i` flag
+      102 
+      103  ---
+
+● Update(docs\ex10_prompt_battle.md)
+  ⎿  Added 1 line, removed 1 line
+      58  > Both agents built a working `GET /video/audio-tracks` that fo
+          llows AI_CONTEXT.md and returns the same 3 tracks on `bbb_20s.m
+          p4`.
+      59  > AI B was about 5× faster (9 min 21 s vs ~45 min), needed no f
+          ix iterations (AI A needed 3) and added more tests (34 vs 30),
+          at the cost of ~70 more lines of code.
+      60  > AI A ended with a fully green suite because it also fixed the
+           stale Ex 8 test; AI B left that pre-existing failure alone as
+          out of scope, so "all tests pass" was not met on its side.
+      61 -> Coverage is about the same (92% vs 91%), and AI A's `cription
+         -` typo is still in the code.                                   
+      61 +> Coverage is about the same (92% vs 91%), and AI A's `cription
+         +` typo was not fixed by AI A (we found it during the battle rev
+         +iew and fixed it in `dd45cf5`).                                
+      62  > On this table, AI B wins on speed and reliability, AI A on fi
+          nishing with a green suite.
+      63 
+      64  ### Strengths of AI A (opencode + Nemotron 3 Ultra):
+
+● Exercise 7 already shows the first command under its own heading, so it needs
+  no change; but its "Fix applied" note says qp=1 gives a macroblock view, which
+  today's check contradicts, so I'm adding that finding to the draft and
+  logging your new prompt. · summary
+
+● Update(PROMPTS.md)
+  ⎿  Added 1 line
+      352  - Fix: the filter became `scale=iw*2:ih*2,codecview=mv=pf+bf+b
+           b:qp=1`; we rebuilt only the ffmpeg image and ran the live cal
+           l again → HTTP 200.
+      353  - We checked both outputs (5 s of `bbb_20s.mp4` and of the `.m
+           ov`) with ffprobe in the worker: 5.00 s, h264 2560x1440, aac.
+      354  - The log only shows the ffprobe check, not that we looked at
+           the frames, and no Ex 7 evidence file was saved in `docs/` (it
+           em 3 of the prompt).
+      355 +- In the final hand-in check we generated the video again (`PO
+          +ST /video/motion-vectors?video=bbb_20s.mp4&start=12&duration=5
+          +` → HTTP 200, 6.0 s, h264 2560x1440 + aac, 5.00 s) and looked 
+          +at the frames: **no motion vectors and no QP/macroblock overla
+          +y are drawn**. The worker does not pass `-flags2 +export_mvs` 
+          +to the decoder, so `codecview` has nothing to draw, and `qp=1`
+          + draws nothing in ffmpeg 5.1 (with `-export_side_data venc_par
+          +ams` it fails with `Function not implemented`). A manual run i
+          +n the worker container with `-flags2 +export_mvs` and `codecvi
+          +ew` before `scale` does draw the arrows. The ffprobe checks an
+          +d `test_video_motion_vectors_real_ffmpeg` only check codec and
+          + size, so they could not catch this.                          
+      356  - The agent-log link pointed to a `.md` file while the log is
+           a `.txt`; we fixed the link in the hand-in pass (commit `cf803
+           56`).
+      357 
+      358  ## Exercise 8
+
+● Update(PROMPTS.md)
+  ⎿  Added 10 lines
+      589  4. Check git status is clean apart from this work and propose
+           the commit "docs(s2): manual fixes and final hand-in check". W
+           ait for my OK.
+      590  ````
+      591 
+      592 +````text                                                      
+      593 +Don't commit yet. First:                                      
+      594 +1. Ex 7 evidence: generate the motion-vectors video again with
+          + our endpoint on bbb_20s.mp4 (a few seconds is enough), save i
+          +t to videos/ (gitignored), and extract 3 frames from it as PNG
+          +s into docs/screenshots/ (e.g. ex07_motion_vectors_1.png…3.png
+          +, choose frames with visible motion, keep each under ~500 KB).
+          + Link them in PROMPTS.md → Exercise 7 and in the README. Also 
+          +check that PROMPTS.md → Exercise 7 clearly shows the FIRST com
+          +mand the AI gave and what was wrong with it (mb_type not found
+          + → fixed); if it's not explicit, add it from the Ex 7 log.    
+      595 +2. Ex 8: check that the required screenshot of the YUV histogr
+          +am exists in docs/screenshots/ and is linked. If not, extract 
+          +one frame from the histogram endpoint output the same way.    
+      596 +3. Ex 6: run the real-ffprobe worker test in the ffmpeg contai
+          +ner now, and update the Ex 6 manual-fixes draft with the resul
+          +t.                                                            
+      597 +4. In docs/ex09_gop_comparison.md, label the "Observations" se
+          +ction clearly as "AI-generated observations (numbers from the 
+          +JSON)" so it's obviously separate from our paragraph written w
+          +ithout AI.                                                    
+      598 +5. In docs/ex10_prompt_battle.md, update the two outdated fact
+          +s only (line ~99 and the typo sentence in the verdict at ~60):
+          + the typo was NOT fixed by AI A; we found it during the battle
+          + review and fixed it in dd45cf5. Don't change anything else in
+          + the verdict.                                                 
+      599 +I'll tell you when I've looked at the frames myself.          
+      600 +````                                                          
+      601 +                                                              
+      602  **Agent log:**
+      603 
+      604  - [Full Claude Code conversation for the bonus / hand-in fixes
+           ](docs/agent_logs/bonus_handin_fixes_log.txt)
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Items 2–5 are done, but item 1 is blocked: the Ex 7 endpoint doesn't draw any 
+  motion vectors or macroblocks, so there are no useful frames to save yet.
+  Nothing is committed.
+
+  1. Ex 7: no frames saved
+
+  - First attempt: the endpoint returned 502. The running ffmpeg container was
+    built 38 h ago, before Ex 6–10 (your teammate committed those from another
+    machine), so its worker didn't know /video/motion-vectors. I rebuilt only
+    the ffmpeg image.
+  - After the rebuild: POST 
+    /video/motion-vectors?video=bbb_20s.mp4&start=12&duration=5 returned HTTP
+    200 in 6.0 s. The clip is saved as videos/ex07_motion_vectors.mp4
+    (gitignored): h264 2560x1440 + aac, 5.00 s, and /data was empty afterwards.
+  - The frames show no arrows and no QP/macroblock overlay. The worker never
+    passes -flags2 +export_mvs to the decoder, so codecview has nothing to draw.
+    qp=1 also draws nothing in ffmpeg 5.1, and with -export_side_data 
+    venc_params it fails with Function not implemented. The Ex 7 checks only
+    used ffprobe, and the real-ffmpeg test only checks codec and size, so
+    nothing caught this.
+  - Proof: a 1-second manual run in the worker container with -flags2 
+    +export_mvs and codecview before scale does draw the arrows. You can compare
+    the two frames:
+    - current endpoint: C:\Users\annic\AppData\Local\Temp\ex07_cur.png
+    - with the fix: C:\Users\annic\AppData\Local\Temp\ex07_fix.png
+  - I deleted the three PNGs I had extracted from the current output, because
+    they would be misleading evidence. That means there's nothing to link in
+    PROMPTS.md or the README yet.
+  - PROMPTS.md → Exercise 7 already shows the first command and the mb_type
+    error clearly, so I didn't change that part. I added today's finding to the
+    Ex 7 Manual-fixes draft.
+
+  2. Ex 8 screenshot
+
+  docs/screenshots/ex08_yuv_histogram.png exists and shows real stacked Y/U/V
+  histograms. It's linked in README lines 193 and 263 and in the Ex 8 draft.
+
+  3. Ex 6 real-ffprobe test
+
+  test_video_tracks_real_ffprobe passed in a throwaway ffmpeg container; the Ex
+  6 draft now says so. In the same -k real run, 7 tests passed and 1 failed:
+  - test_video_yuv_histogram_real_ffmpeg (Ex 8) fails. It expects a 640 px wide
+    output, but the filter outputs the 256 px wide histogram. The test is wrong,
+    not the code. I haven't changed it.
+
+  4 and 5. Doc fixes
+
+  - docs/ex09_gop_comparison.md: the section heading is now "AI-generated
+    observations (numbers from the JSON)".
+  - docs/ex10_prompt_battle.md: I changed only the Manual Fixes bullet and the
+    typo sentence in the verdict. Both now say AI A didn't fix the typo; we
+    found it during the battle review and fixed it in dd45cf5.
+
+  Your new prompt is logged verbatim under Bonus. Modified files: PROMPTS.md,
+  docs/ex09_gop_comparison.md and docs/ex10_prompt_battle.md.
+
+  Decision for you: I recommend fixing the Ex 7 endpoint now. Add -flags2 
+  +export_mvs before -i, change the filter to
+  codecview=mv=pf+bf+bb,scale=iw*2:ih*2 and drop the qp=1 that does nothing.
+  Then update the command test, AI_CONTEXT.md and the README, and make it a
+  separate commit like fix(s2-ex7): export motion vectors so codecview draws 
+  them. After that I'd regenerate the clip and extract the three frames. The
+  alternative is to leave the code as it is and only record the problem under Ex
+  7 Manual fixes. Which do you want?
+
+✻ Crunched for 4m 27s · done 3:41 PM
+
+❯ Yes, fix Ex 7 now, as a separate commit. But the statement asks for           
+  macroblocks AND motion vectors:                                               
+  1. First run ffmpeg -h filter=codecview in the worker and tell me which       
+  options this ffmpeg 5.1 build really has. If codecview has a block/partition  
+  option, use it to draw the macroblock partitions together with the vectors    
+  (mv=pf+bf+bb). If it doesn't, draw a 16x16 macroblock grid with drawgrid      
+  aligned to the original frame (before any scaling), and state honestly in the 
+  README and PROMPTS.md that it is the macroblock grid, not the encoder's real  
+  partitioning.                                                                 
+  2. Add -flags2 +export_mvs before -i, drop qp=1. Keep the output at a         
+  reasonable size (no 2560x1440; e.g. no upscale, or at most 1280x720) so the   
+  clip stays small.                                                             
+  3. Update the command test, and make the real-ffmpeg test check something     
+  meaningful (e.g. that a frame of the output differs from the same frame       
+  decoded without codecview). Update AI_CONTEXT.md and the README.              
+  4. Rebuild, regenerate videos/ex07_motion_vectors.mp4 (5 s), and extract 3    
+  frames with visible motion into docs/screenshots/ex07_motion_vectors_1..3.png 
+  (each under ~500 KB). Link them in PROMPTS.md → Exercise 7 and the README.    
+  5. In the Ex 7 Manual fixes draft, record clearly that the AI got it wrong    
+  twice: first the mb_type error, then a command that ran without error but     
+  drew nothing (no -flags2 +export_mvs, qp=1 a no-op), found only today by      
+  looking at the frames, because the tests only checked codec and size.         
+  6. Also fix the wrong Ex 8 test (test_video_yuv_histogram_real_ffmpeg expects 
+  640 px, the histogram is 256 px) in its own commit "test(s2-ex8): fix         
+  expected histogram width", and note it in the Ex 8 manual-fixes draft.        
+     Run the full test suite, then propose the commits and wait. I'll look at   
+  the frames before saying OK.                                                  
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● This ffmpeg 5.1 codecview has no mb_type option, so I'll use its block option
+  rather than drawgrid and test it on a 1 s clip at 1280x720. · summary
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● Hard to judge at this size. Zooming into the water area to see whether
+  partition lines are drawn:
+
+  Read 2 files, ran 1 shell command (ctrl+o to expand)
+● Both crops look identical because block=1 doesn't draw anything by itself; it
+  needs -export_side_data venc_params to read the decoder's data in ffmpeg 5.1.
+  I'm testing that without qp and comparing the pixels numerically next. 
+  · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● With -export_side_data venc_params, block=1 changes the frame a lot (PSNR 18.6
+  dB against the vectors-only frame, versus identical without it). Zooming in:
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● Block=1 now draws a uniform 16 px macroblock grid matching the H.264 decoder's
+  export, though not the sub-partitions. I'm reading the code next to apply the
+  working filter. · summary
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 17 lines, removed 5 lines
+      675              self._send_error(404, "Input video not found")
+      676              return
+      677 
+      678 -        # Use codecview filter to visualize macroblocks and mo
+          -tion vectors                                                  
+      679 -        # mv=pf+bf+bb shows motion vectors for P-frames (pf), 
+          -forward B-frames (bf), backward B-frames (bb)                 
+      680 -        # qp=1 shows quantization parameters (macroblock-level
+          - quality)                                                     
+      681 -        # The filter graph: scale to make vectors more visible
+          -, then codecview                                              
+      678 +        # codecview only draws what the decoder exports, so tw
+          +o input options                                               
+      679 +        # are needed (without them the filter silently draws n
+          +othing):                                                      
+      680 +        # - "-flags2 +export_mvs": export the motion vectors; 
+          +mv=pf+bf+bb then                                              
+      681 +        #   draws those of P-frames (pf) and the forward (bf) 
+          +/ backward (bb)                                               
+      682 +        #   ones of B-frames.                                 
+      683 +        # - "-export_side_data venc_params": export the per-bl
+          +ock coding                                                    
+      684 +        #   parameters; block=1 then draws the block boundarie
+          +s. ffmpeg 5.1's                                               
+      685 +        #   H.264 decoder exports one 16x16 block per macroblo
+          +ck, so this is                                                
+      686 +        #   the stream's macroblock grid, not the sub-partitio
+          +ns (16x8, 8x8...).                                            
+      687 +        # ("qp=1" is not used: in ffmpeg 5.1 it draws nothing,
+          + and with                                                     
+      688 +        # venc_params it fails with "Function not implemented"
+          +.)                                                            
+      689 +        # codecview runs first, on the original frame, so the 
+          +vectors and                                                   
+      690 +        # blocks line up with it; then the frame is only scale
+          +d DOWN to fit                                                 
+      691 +        # 1280x720 (never up), keeping the aspect ratio and ev
+          +en sizes.                                                     
+      692 +        # Options: https://ffmpeg.org/ffmpeg-filters.html#code
+          +cview                                                         
+      693          cmd = [
+      694              "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
+      695 +            "-export_side_data", "venc_params", "-flags2", "+e
+          +xport_mvs",                                                   
+      696              "-ss", str(start), "-t", str(duration), "-i", inpu
+           t_path,
+      685 -            "-vf", "scale=iw*2:ih*2,codecview=mv=pf+bf+bb:qp=1
+          -",                                                            
+      697 +            "-vf", MOTION_VECTORS_FILTER,                     
+      698              "-c:v", "libx264", "-preset", "veryfast", "-crf",
+           "23",
+      699              "-pix_fmt", "yuv420p",
+      700              "-movflags", "+faststart", "-write_tmcd", "0",
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● Update(ffmpeg_worker.py)
+  ⎿  Added 9 lines
+       86  # API client waits longer than this (VIDEO_HTTP_TIMEOUT_S in t
+           he client)
+       87  VIDEO_FFMPEG_TIMEOUT_S = 90
+       88 
+       89 +# POST /video/motion-vectors (S2 Ex 7): fixed filter graph, se
+          +e                                                             
+       90 +# _handle_video_motion_vectors. Motion vectors + macroblock gr
+          +id drawn on the                                               
+       91 +# original frame, then scaled down only if larger than 1280x72
+          +0.                                                            
+       92 +MOTION_VECTORS_FILTER = (                                     
+       93 +    "codecview=mv=pf+bf+bb:block=1,"                          
+       94 +    "scale=w='min(iw,1280)':h='min(ih,720)'"                  
+       95 +    ":force_original_aspect_ratio=decrease:force_divisible_by=
+          +2"                                                            
+       96 +)                                                             
+       97 +                                                              
+       98  # POST /video/chroma (S2 Ex 3): one fixed CRF and preset for e
+           very mode, so
+       99  # file sizes differ only because of the chroma subsampling. Su
+           bsampling names
+      100  # map to pix_fmts only through PIX_FMT_BY_SUBSAMPLING (whiteli
+           st above).
+
+  Read 1 file (ctrl+o to expand)
+
+● The block option fixed it, so I don't need drawgrid. For the real-ffmpeg test
+  I'll use a panning lavfi source and compare PSNR against a plain x264 encode
+  without codecview. · summary
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 13 lines, removed 7 lines
+      563      assert cmd[cmd.index("-i") + 1] == str((videos_dir / "clip
+           .mov").resolve())
+      564      assert cmd[-1] == str((data_dir / "out.mp4").resolve())
+      565      assert (cmd[cmd.index("-ss") + 1], cmd[cmd.index("-t") + 1
+           ]) == ("3", "4")
+      566 -    # Check codecview filter is present                       
+      567 -    vf_idx = cmd.index("-vf")                                 
+      568 -    vf = cmd[vf_idx + 1]                                      
+      569 -    assert "codecview" in vf                                  
+      570 -    assert "mv=pf+bf+bb" in vf                                
+      571 -    assert "qp=1" in vf                                       
+      572 -    assert "scale=iw*2:ih*2" in vf                            
+      566 +    # Input options that make the decoder export what codecvie
+          +w draws; they                                                 
+      567 +    # must come before -i, otherwise the filter silently draws
+          + nothing.                                                     
+      568 +    i = cmd.index("-i")                                       
+      569 +    assert cmd[cmd.index("-flags2") + 1] == "+export_mvs" and 
+          +cmd.index("-flags2") < i                                      
+      570 +    assert cmd[cmd.index("-export_side_data") + 1] == "venc_pa
+          +rams"                                                         
+      571 +    assert cmd.index("-export_side_data") < i                 
+      572 +    # Fixed filter: vectors + macroblock grid on the original 
+          +frame, then                                                   
+      573 +    # only a downscale to fit 1280x720 (no upscale, no qp=1)  
+      574 +    vf = cmd[cmd.index("-vf") + 1]                            
+      575 +    assert vf == ffmpeg_worker.MOTION_VECTORS_FILTER          
+      576 +    assert vf.startswith("codecview=mv=pf+bf+bb:block=1,scale=
+          +")                                                            
+      577 +    assert "min(iw,1280)" in vf and "min(ih,720)" in vf       
+      578 +    assert "qp=1" not in vf and "iw*2" not in vf              
+      579      assert cmd[cmd.index("-c:v") + 1] == "libx264"
+      580      assert cmd[cmd.index("-preset") + 1] == "veryfast"
+      581      assert cmd[cmd.index("-crf") + 1] == "23"
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 43 lines, removed 12 lines
+      607 
+      608  @pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.w
+           hich("ffprobe") is None,
+      609                      reason="ffmpeg is only installed in the ff
+           mpeg image")
+      610 +def _avg_psnr(a, b):                                          
+      611 +    """Average PSNR (dB) of video b against video a, frame by 
+          +frame (ffmpeg psnr filter)."""                                
+      612 +    res = subprocess.run(                                     
+      613 +        ["ffmpeg", "-hide_banner", "-i", str(a), "-i", str(b),
+      614 +         "-lavfi", "psnr", "-f", "null", "-"],                
+      615 +        capture_output=True, text=True, check=True, timeout=30
+          +)                                                             
+      616 +    match = re.search(r"average:(\S+)", res.stderr)           
+      617 +    assert match, res.stderr                                  
+      618 +    return float(match.group(1))  # "inf" -> float("inf") for 
+          +identical videos                                              
+      619 +                                                              
+      620 +                                                              
+      621  def test_video_motion_vectors_real_ffmpeg(tmp_path, monkeypatc
+           h):
+      611 -    """1-second testsrc -> /video/motion-vectors -> output wit
+          -h codecview filter."""                                        
+      622 +    """Panning 1 s clip -> /video/motion-vectors -> vectors an
+          +d grid really drawn.                                          
+      623 +                                                              
+      624 +    Checking codec and size is not enough: without -flags2 +ex
+          +port_mvs the                                                  
+      625 +    command runs fine but codecview draws nothing. So the outp
+          +ut is compared                                                
+      626 +    with the source (PSNR) next to a control: the same x264 en
+          +code WITHOUT                                                  
+      627 +    codecview. Re-encoding alone keeps the PSNR high; the draw
+          +n vectors and                                                 
+      628 +    16x16 block lines must lower it clearly.                  
+      629 +    """                                                       
+      630      server, base, videos_dir, data_dir = _start_worker(tmp_pat
+           h, monkeypatch)
+      631      try:
+      632 +        src = videos_dir / "pan.mp4"                          
+      633 +        # A 320x240 window panning over a larger testsrc: real
+          + motion for                                                   
+      634 +        # the decoder to export as motion vectors (P-frames). 
+      635          subprocess.run(
+      636              ["ffmpeg", "-y", "-loglevel", "error",
+      616 -             "-f", "lavfi", "-i", "testsrc=duration=1:size=320
+          -x240:rate=25",                                                
+      637 +             "-f", "lavfi", "-i",                             
+      638 +             "testsrc=duration=1:size=640x480:rate=25,crop=320
+          +:240:t*80:t*40",                                              
+      639               "-c:v", "libx264", "-preset", "ultrafast", "-pix_
+           fmt", "yuv420p",
+      618 -             str(videos_dir / "testsrc.mp4")],                
+      640 +             str(src)],                                       
+      641              check=True, timeout=30)
+      620 -        r = _mv(base, input_video="testsrc.mp4", duration=1)  
+      642 +        r = _mv(base, input_video="pan.mp4", duration=1)      
+      643          assert r.status_code == 200 and r.json() == {"success"
+           : True}
+      644          assert str(tmp_path) not in r.text
+      623 -        # Verify output file exists and is valid              
+      645          out_files = list(data_dir.iterdir())
+      625 -        assert len(out_files) == 1                            
+      626 -        assert out_files[0].suffix == ".mp4"                  
+      627 -        assert out_files[0].stat().st_size > 0                
+      628 -        # Probe the output to verify it's playable            
+      646 +        assert len(out_files) == 1 and out_files[0].suffix == 
+          +".mp4"                                                        
+      647 +        out = out_files[0]                                    
+      648          probe = subprocess.run(
+      649              ["ffprobe", "-v", "error", "-show_entries",
+      650               "stream=codec_type,codec_name,width,height:format
+           =duration",
+      632 -             "-of", "json", str(out_files[0])],               
+      651 +             "-of", "json", str(out)],                        
+      652              capture_output=True, text=True, check=True, timeou
+           t=30)
+      653          info = json.loads(probe.stdout)
+      654          assert info["streams"][0]["codec_type"] == "video"
+      655          assert info["streams"][0]["codec_name"] == "h264"
+      637 -        assert info["streams"][0]["width"] == 640  # 320 * 2 (
+          -scale)                                                        
+      638 -        assert info["streams"][0]["height"] == 480  # 240 * 2 
+          -(scale)                                                       
+      656 +        # Smaller than 1280x720: kept at the original size (no
+          + upscale)                                                     
+      657 +        assert (info["streams"][0]["width"], info["streams"][0
+          +]["height"]) == (320, 240)                                    
+      658          assert 0.9 <= float(info["format"]["duration"]) <= 1.1
+      659 +                                                              
+      660 +        # Control: same encoder settings as the worker, but no
+          + codecview                                                    
+      661 +        control = tmp_path / "control.mp4"                    
+      662 +        subprocess.run(                                       
+      663 +            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(s
+          +rc),                                                          
+      664 +             "-c:v", "libx264", "-preset", "veryfast", "-crf",
+          + "23",                                                        
+      665 +             "-pix_fmt", "yuv420p", str(control)],            
+      666 +            check=True, timeout=30)                           
+      667 +        psnr_control = _avg_psnr(src, control)                
+      668 +        psnr_output = _avg_psnr(src, out)                     
+      669 +        assert psnr_control > 35, psnr_control                
+      670 +        assert psnr_output < psnr_control - 10, (psnr_output, 
+          +psnr_control)                                                 
+      671      finally:
+      672          server.shutdown()
+      673          server.server_close()
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I put the helper between the skipif decorator and the test, which would put
+  the decorator on the wrong function. Fixing that and adding import re:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Update(tests\test_video_worker.py)
+  ⎿  Removed 2 lines
+      605      assert fake.commands == []
+      606 
+      607 
+      608 -@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.w
+          -hich("ffprobe") is None,                                      
+      609 -                    reason="ffmpeg is only installed in the ff
+          -mpeg image")                                                  
+      608  def _avg_psnr(a, b):
+      609      """Average PSNR (dB) of video b against video a, frame by 
+           frame (ffmpeg psnr filter)."""
+      610      res = subprocess.run(
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 2 lines
+      616      return float(match.group(1))  # "inf" -> float("inf") for 
+           identical videos
+      617 
+      618 
+      619 +@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.w
+          +hich("ffprobe") is None,                                      
+      620 +                    reason="ffmpeg is only installed in the ff
+          +mpeg image")                                                  
+      621  def test_video_motion_vectors_real_ffmpeg(tmp_path, monkeypatc
+           h):
+      622      """Panning 1 s clip -> /video/motion-vectors -> vectors an
+           d grid really drawn.
+      623 
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 1 line
+      11    ffmpeg image (see PROMPTS.md, Exercise 2).
+      12  """
+      13  import json
+      14 +import re                                                      
+      15  import shutil
+      16  import subprocess
+      17  import threading
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The control file stays out of data_dir since it's a subfolder; the Ex 8 test
+  fix goes in its own commit, with the histogram output at 256x636 to match the
+  screenshot. · summary
+
+● Update(tests\test_video_worker.py)
+  ⎿  Added 4 lines, removed 2 lines
+      763          info = json.loads(probe.stdout)
+      764          assert info["streams"][0]["codec_type"] == "video"
+      765          assert info["streams"][0]["codec_name"] == "h264"
+      766 -        assert info["streams"][0]["width"] == 640  # 320 * 2 (
+          -scale)                                                        
+      767 -        assert info["streams"][0]["height"] == 480  # 240 * 2 
+          -(scale)                                                       
+      766 +        # The histogram filter outputs only the histogram, wha
+          +tever the input                                               
+      767 +        # size: 256 levels wide, 3 stacked components x (200 +
+          + 12 scale) high                                               
+      768 +        assert info["streams"][0]["width"] == 256             
+      769 +        assert info["streams"][0]["height"] == 636            
+      770          assert 0.9 <= float(info["format"]["duration"]) <= 1.1
+      771      finally:
+      772          server.shutdown()
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The new real-ffmpeg tests pass, and the control confirms the Ex 8 test catches
+  the Ex 7 bug. Now I'm rebuilding both images and regenerating the 5 s clip. 
+  · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The API call returned HTTP 200 in 1.9 s with a 3.8 MB, 5-second h264/aac clip,
+  and /data is empty afterwards. I'm extracting frames next with a 256-colour
+  palette to keep each PNG under 500 KB without blurring the 16 px grid. 
+  · summary
+
+  Read 3 files, ran 1 shell command (ctrl+o to expand)
+
+● The pond frames show little motion, while the bird frame at 16.5 s has vectors
+  across the whole moving bird. I'm regenerating the 5 s clip over the bird
+  scene (15–20 s) and picking frames from there. · summary
+
+  Read 3 files, ran 1 shell command (ctrl+o to expand)
+
+● The frame at 2.4 s is very clear; 0.8 s has almost no vectors. Checking the
+  others:
+
+  Read 3 files (ctrl+o to expand)
+
+● I'm keeping the frames at 2.4 s, 3.2 s and 4.0 s, and dropping the 1.6 s frame
+  since it has almost no arrows and looks like an I-frame. · summary
+● Bash(cd "C:/Users/annic/Documents/VideoCoding/Lab3/VideCodingLabs_3" && cp
+      "$TEMP/ex07c/c_2.4.png" docs/screenshots/ex07_motion_vectors_1.png && cp
+      "$TEMP/ex07c/c_3.…)
+  ⎿  total 864
+     -rw-r--r-- 1 annic 197609 302385 Dec  7 15:51 ex07_motion_vectors_1.pn
+     g
+     … +13 lines (ctrl+o to expand)
+  ⎿  3 files changed (binary, mode only, too large, or hidden by a Read 
+     rule)
+     docs\screenshots\ex07_motion_vectors_1.png
+     docs\screenshots\ex07_motion_vectors_2.png
+     docs\screenshots\ex07_motion_vectors_3.png
+
+● Frames saved (302 / 284 / 283 KB). Now AI_CONTEXT.md:
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 8 lines, removed 3 lines
+      128  - Worker `/video/tracks` (S2 Ex 6): `ffprobe -show_streams`; r
+           eturns `track_count` and
+      129    `tracks` (`index`, `type`, `codec`; streams without a codec
+           name are skipped).
+      130    `GET /video/tracks`.
+      131 -- Worker `/video/motion-vectors` (S2 Ex 7): `scale=iw*2:ih*2,c
+          -odecview=mv=pf+bf+bb:qp=1`                                    
+      132 -  (ffmpeg 5.1's codecview has no `mb_type`); `/video/yuv-histo
+          -gram` (S2 Ex 8):                                              
+      133 -  `scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:lev
+          -els_mode=0:components=7`.                                     
+      131 +- Worker `/video/motion-vectors` (S2 Ex 7): input options `-ex
+          +port_side_data venc_params                                    
+      132 +  -flags2 +export_mvs` (without them codecview silently draws 
+          +nothing), then                                                
+      133 +  `MOTION_VECTORS_FILTER` = `codecview=mv=pf+bf+bb:block=1` + 
+          +downscale-only to fit 1280x720.                               
+      134 +  `block=1` draws the decoder's 16x16 macroblock grid, not sub
+          +-partitions; ffmpeg 5.1's                                     
+      135 +  codecview has no `mb_type`, and `qp=1` draws nothing. Its re
+          +al-ffmpeg test checks the                                     
+      136 +  overlay via PSNR against a plain re-encode. `/video/yuv-hist
+          +ogram` (S2 Ex 8):                                             
+      137 +  `scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:lev
+          +els_mode=0:components=7`                                      
+      138 +  (output is the 256x636 histogram only).                     
+      139    Both: x264 veryfast CRF 23 yuv420p, audio kept, `-fs 200MB`,
+            ffmpeg timeout 90 s.
+      140    `POST /video/motion-vectors` and `POST /video/yuv-histogram`
+            return the MP4 like Ex 2.
+      141  - Worker `/video/gop` (S2 Ex 9): `ffprobe -show_entries frame=
+           pict_type,pkt_size
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(README.md)
+  ⎿  Added 10 lines, removed 3 lines
+      169  Generates a video visualizing macroblocks and motion vectors u
+           sing the `codecview` filter. Query params: `video` (plain file
+            name from `/video/list`), `start` (seconds, default 0), `dura
+           tion` (seconds, default 5, max 10).
+      170 
+      171  - **Input**: source video segment
+      172 -- **Processing**: scales 2x for visibility, applies `codecview
+          -=mv=pf+bf+bb:qp=1` to show motion vectors (forward/backward fo
+          -r P/B frames) and quantization parameters (macroblock-level)  
+      172 +- **Input**: decoded with `-flags2 +export_mvs` (motion vector
+          +s) and `-export_side_data venc_params` (block data). Without t
+          +hese, `codecview` has nothing to draw and the output is just t
+          +he video.                                                     
+      173 +- **Processing**: `codecview=mv=pf+bf+bb:block=1` on the origi
+          +nal frame. Arrows show the motion vectors (P-frames forward, B
+          +-frames forward and backward). Lines show the macroblock grid.
+          + Then the frame is scaled down only if it's larger than 1280x7
+          +20.                                                           
+      174 +- **Macroblocks, honestly**: `block=1` draws the blocks export
+          +ed by ffmpeg 5.1's H.264 decoder, which is one 16x16 block per
+          + macroblock. So it's the stream's **macroblock grid**, not the
+          + encoder's real sub-partitioning (16x8, 8x8, 4x4). This codecv
+          +iew has no `mb_type` option, and `qp=1` draws nothing.        
+      175  - **Output**: MP4 download (h264, yuv420p, playable)
+      176 
+      177  ```powershell
+      176 -curl.exe -X POST -o videos/motion_vectors.mp4 "http://127.0.0.
+          -1:8000/video/motion-vectors?video=bbb_20s.mp4&start=0&duration
+          -=5"                                                           
+      178 +curl.exe -X POST -o videos/ex07_motion_vectors.mp4 "http://127
+          +.0.0.1:8000/video/motion-vectors?video=bbb_20s.mp4&start=15&du
+          +ration=5"                                                     
+      179  ```
+      180 
+      179 -Output verified with ffprobe: 5s duration, h264 2560x1440 (2x 
+          -scale of 1280x720), aac audio.                                
+      181 +Output: HTTP 200 in 1.6 s, 2.4 MB, h264 1280x720 + aac, 5.00 s
+          +. Frames from it (15–20 s of `bbb_20s.mp4`, the bird scene):  
+      182 
+      183 +| | |                                                         
+      184 +|---|---|                                                     
+      185 +| [![frame 1](docs/screenshots/ex07_motion_vectors_1.png)](doc
+          +s/screenshots/ex07_motion_vectors_1.png) | [![frame 2](docs/sc
+          +reenshots/ex07_motion_vectors_2.png)](docs/screenshots/ex07_mo
+          +tion_vectors_2.png) |                                         
+      186 +| [![frame 3](docs/screenshots/ex07_motion_vectors_3.png)](doc
+          +s/screenshots/ex07_motion_vectors_3.png) | |                  
+      187 +                                                              
+      188  ### `POST /video/yuv-histogram` (Exercise 8)
+      189 
+      190  Generates a video visualizing the YUV histogram using the `his
+           togram` filter in waveform mode with stacked display (Y, U, V
+           components). Query params: `video` (plain file name from `/vid
+           eo/list`), `start` (seconds, default 0), `duration` (seconds,
+           default 5, max 10).
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Update(README.md)
+  ⎿  Added 1 line, removed 1 line
+      266  | 4 | Video info with ffprobe (codec, profile/level, bitrate,
+           fps, pix_fmt…), [example response](docs/ex04_video_info_exampl
+           e.json) | `GET /video/info` | ✅ Done |
+      267  | 5 | BBB container: 20 s cut + AAC mono / MP3 stereo / AC3 tr
+           acks in one MP4, [ffprobe output](docs/ex05_ffprobe_output.txt
+           ) | `POST /video/bbb-container` | ✅ Done |
+      268  | 6 | Track counter: list all streams with index, type, codec,
+            [response](docs/ex06_tracks_response.json) | `GET /video/trac
+           ks` | ✅ Done |
+      269 -| 7 | Macroblocks & motion vectors: codecview filter (mv + qp)
+          -, [ffprobe output](#post-video-motion-vectors-exercise-7) | `P
+          -OST /video/motion-vectors` | ✅ Done |                        
+      269 +| 7 | Macroblocks & motion vectors: codecview (mv + 16x16 macr
+          +oblock grid, exported MVs), [frames](#post-video-motion-vector
+          +s-exercise-7) | `POST /video/motion-vectors` | ✅ Done |      
+      270  | 8 | YUV histogram: histogram filter (waveform stacked), [scr
+           eenshot](docs/screenshots/ex08_yuv_histogram.png) | `POST /vid
+           eo/yuv-histogram` | ✅ Done |
+      271  | 9 | GOP explorer: ffprobe frame analysis + libx264 GOP compa
+           rison, [data](docs/ex09_gop_comparison.json) [analysis](docs/e
+           x09_gop_comparison.md) | `GET /video/gop`, `POST /video/gop-co
+           mpare` | ✅ Done |
+      272  | 10 | Audio tracks: list audio streams with codec, sample rat
+           e, channels, layout, bitrate, [response](docs/ex10_audio_track
+           s_response.json) | `GET /video/audio-tracks` | ✅ Done |
+
+● Now PROMPTS.md → Exercise 7: the frame links, and the rewritten draft.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Update(PROMPTS.md)
+  ⎿  Added 16 lines, removed 6 lines
+      348  **Manual fixes:**
+      349 
+      350  <!-- REVIEW -->
+      351 -- The first command was wrong: the targeted tests passed (43 p
+          -assed, 1 skipped) because `FakeFFmpeg` only records the argume
+          -nts, but the first live call returned 502. We read `docker com
+          -pose logs ffmpeg`, which showed `Option 'mb_type' not found` (
+          -ffmpeg 5.1's `codecview` has no `mb_type`).                   
+      352 -- Fix: the filter became `scale=iw*2:ih*2,codecview=mv=pf+bf+b
+          -b:qp=1`; we rebuilt only the ffmpeg image and ran the live cal
+          -l again → HTTP 200.                                           
+      353 -- We checked both outputs (5 s of `bbb_20s.mp4` and of the `.m
+          -ov`) with ffprobe in the worker: 5.00 s, h264 2560x1440, aac. 
+      354 -- The log only shows the ffprobe check, not that we looked at 
+          -the frames, and no Ex 7 evidence file was saved in `docs/` (it
+          -em 3 of the prompt).                                          
+      355 -- In the final hand-in check we generated the video again (`PO
+          -ST /video/motion-vectors?video=bbb_20s.mp4&start=12&duration=5
+          -` → HTTP 200, 6.0 s, h264 2560x1440 + aac, 5.00 s) and looked 
+          -at the frames: **no motion vectors and no QP/macroblock overla
+          -y are drawn**. The worker does not pass `-flags2 +export_mvs` 
+          -to the decoder, so `codecview` has nothing to draw, and `qp=1`
+          - draws nothing in ffmpeg 5.1 (with `-export_side_data venc_par
+          -ams` it fails with `Function not implemented`). A manual run i
+          -n the worker container with `-flags2 +export_mvs` and `codecvi
+          -ew` before `scale` does draw the arrows. The ffprobe checks an
+          -d `test_video_motion_vectors_real_ffmpeg` only check codec and
+          - size, so they could not catch this.                          
+      356 -- The agent-log link pointed to a `.md` file while the log is 
+          -a `.txt`; we fixed the link in the hand-in pass (commit `cf803
+          -56`).                                                         
+      351 +The AI got the command wrong **twice**:                       
+      352 
+      353 +1. **First command, `mb_type` error.** The targeted tests pass
+          +ed (43 passed, 1 skipped) because `FakeFFmpeg` only records th
+          +e arguments, but the first live call returned 502. `docker com
+          +pose logs ffmpeg` showed `Option 'mb_type' not found` (ffmpeg 
+          +5.1's `codecview` has no `mb_type`). The AI changed the filter
+          + to `scale=iw*2:ih*2,codecview=mv=pf+bf+bb:qp=1`, the live cal
+          +l returned HTTP 200, and the Ex 7 run checked both outputs (5 
+          +s of `bbb_20s.mp4` and of the `.mov`) only with ffprobe: 5.00 
+          +s, h264 2560x1440, aac.                                       
+      354 +2. **Second command, ran without error but drew nothing.** We 
+          +only found this in the final hand-in check, when we looked at 
+          +the frames: the output was just the video scaled 2x, with no m
+          +otion vectors and no macroblocks. Two causes:                 
+      355 +   - There was no `-flags2 +export_mvs`, so the decoder never 
+          +exported the motion vectors for `codecview` to draw.          
+      356 +   - `qp=1` is a no-op in this ffmpeg 5.1 build. With `-export
+          +_side_data venc_params` it fails with `Function not implemente
+          +d`.                                                           
+      357 +                                                              
+      358 +   ffprobe, the API tests and `test_video_motion_vectors_real_
+          +ffmpeg` only checked codec, size and duration, so none of them
+          + could catch it. No Ex 7 evidence frame had been saved in `doc
+          +s/` either (item 3 of the prompt).                            
+      359 +                                                              
+      360 +**Fix (final hand-in check, separate commit):**               
+      361 +- `ffmpeg -h filter=codecview` in the worker lists `mv`, `qp`,
+          + `mv_type`, `frame_type` and `block` (no `mb_type`). The input
+          + options are now `-export_side_data venc_params -flags2 +expor
+          +t_mvs`, and the filter is `codecview=mv=pf+bf+bb:block=1`, fol
+          +lowed by a downscale only if the frame is larger than 1280x720
+          + (no more 2560x1440).                                         
+      362 +- `block=1` draws the blocks that ffmpeg 5.1's H.264 decoder e
+          +xports, which is one 16x16 block per macroblock. So the lines 
+          +are the stream's **macroblock grid, not the encoder's real sub
+          +-partitioning** (16x8, 8x8, 4x4). We checked in the worker tha
+          +t `block=1` without `venc_params` draws nothing (PSNR = inf ag
+          +ainst the vectors-only frame).                                
+      363 +- `test_video_motion_vectors_real_ffmpeg` now uses a panning l
+          +avfi clip and compares the output with the source (PSNR) next 
+          +to a plain x264 re-encode. With the export options removed, th
+          +e test fails (47.4 dB for both), so it catches this bug.      
+      364 +- New clip: `POST /video/motion-vectors?video=bbb_20s.mp4&star
+          +t=15&duration=5` → HTTP 200 in 1.6 s, 2.4 MB, h264 1280x720 + 
+          +aac, 5.00 s, saved as `videos/ex07_motion_vectors.mp4`. Frames
+          +: [1](docs/screenshots/ex07_motion_vectors_1.png), [2](docs/sc
+          +reenshots/ex07_motion_vectors_2.png), [3](docs/screenshots/ex0
+          +7_motion_vectors_3.png).                                      
+      365 +                                                              
+      366 +Also: the agent-log link pointed to a `.md` file while the log
+          + is a `.txt`; we fixed the link in the hand-in pass (commit `c
+          +f80356`).                                                     
+      367 +                                                              
+      368  ## Exercise 8
+      369 
+      370  **Prompt(s):**
+
+● Update(PROMPTS.md)
+  ⎿  Added 2 lines
+      344    - Output: 1.74 MB MP4, 5.00s duration, h264 2560x1440 (2x sc
+           ale), aac audio
+      345  - Error cases live: `video=nope.mp4` → 404 `Video not found`;
+           `video=../etc/passwd.mp4` → 400 `Invalid video name`; `duratio
+           n=11` → 422 validation error.
+      346  - Full test suite: `docker compose run --rm api pytest --cov=a
+           pp --cov=services` → **503 passed, 6 skipped, 91% coverage**
+      347 +- Evidence frames, made after the fix in the final hand-in che
+          +ck (see Manual fixes). They show motion vectors plus the 16x16
+          + macroblock grid, 15–20 s of `bbb_20s.mp4`:                   
+      348 +  [ex07_motion_vectors_1.png](docs/screenshots/ex07_motion_vec
+          +tors_1.png), [ex07_motion_vectors_2.png](docs/screenshots/ex07
+          +_motion_vectors_2.png), [ex07_motion_vectors_3.png](docs/scree
+          +nshots/ex07_motion_vectors_3.png)                             
+      349 
+      350  **Manual fixes:**
+      351 
+
+● Update(PROMPTS.md)
+  ⎿  Added 1 line
+      449  - The first command was wrong and needed two fixes, both found
+            from live 502 answers and `docker compose logs ffmpeg`: (1) `
+           Option 'mode' not found` → `display_mode=2:levels_mode=0:compo
+           nents=7`; (2) `could not choose their formats` → `format=yuv42
+           0p` before `histogram`. We rebuilt the ffmpeg image after each
+            fix.
+      450  - We checked the final output with ffprobe in the worker (5.00
+            s, h264 256x636, aac) and extracted a frame at 2 s as [docs/s
+           creenshots/ex08_yuv_histogram.png](docs/screenshots/ex08_yuv_h
+           istogram.png).
+      451  - The worker test `test_video_yuv_histogram_builds_fixed_comma
+           nd` still asserted the first filter (`mode=waveform`), so it f
+           ailed at the Ex 8 commit `db7bddb`, although the Ex 8 run repo
+           rted a green suite. We found this during the Exercise 10 battl
+           e review (AI B hit the failure at `db7bddb`); the assertions h
+           ad been updated to the final filter in commit `8a5616a` (Ex 9
+           log: "Histogram test assertion updated to match actual filter
+           args").
+      452 +- A second wrong test: `test_video_yuv_histogram_real_ffmpeg` 
+          +expected a 640x480 output (the 320x240 input scaled 2x), but t
+          +he `histogram` filter outputs only the histogram, always 256x6
+          +36 (256 levels wide, 3 components × (200 + 12) high), as in th
+          +e screenshot. It is skipped in the API container, so it only f
+          +ailed when we ran it in the ffmpeg container during the final 
+          +hand-in check. We fixed the expected size in a separate commit
+          + (`test(s2-ex8): fix expected histogram width`); the worker co
+          +de was right.                                                 
+      453 
+      454  ## Exercise 9
+      455 
+
+● Logging this prompt, then the full suite (the API image was rebuilt after the
+  test edits):
+
+● Update(PROMPTS.md)
+  ⎿  Added 11 lines
+      612  I'll tell you when I've looked at the frames myself.
+      613  ````
+      614 
+      615 +````text                                                      
+      616 +Yes, fix Ex 7 now, as a separate commit. But the statement ask
+          +s for macroblocks AND motion vectors:                         
+      617 +1. First run `ffmpeg -h filter=codecview` in the worker and te
+          +ll me which options this ffmpeg 5.1 build really has. If codec
+          +view has a block/partition option, use it to draw the macroblo
+          +ck partitions together with the vectors (mv=pf+bf+bb). If it d
+          +oesn't, draw a 16x16 macroblock grid with drawgrid aligned to 
+          +the original frame (before any scaling), and state honestly in
+          + the README and PROMPTS.md that it is the macroblock grid, not
+          + the encoder's real partitioning.                             
+      618 +2. Add -flags2 +export_mvs before -i, drop qp=1. Keep the outp
+          +ut at a reasonable size (no 2560x1440; e.g. no upscale, or at 
+          +most 1280x720) so the clip stays small.                       
+      619 +3. Update the command test, and make the real-ffmpeg test chec
+          +k something meaningful (e.g. that a frame of the output differ
+          +s from the same frame decoded without codecview). Update AI_CO
+          +NTEXT.md and the README.                                      
+      620 +4. Rebuild, regenerate videos/ex07_motion_vectors.mp4 (5 s), a
+          +nd extract 3 frames with visible motion into docs/screenshots/
+          +ex07_motion_vectors_1..3.png (each under ~500 KB). Link them i
+          +n PROMPTS.md → Exercise 7 and the README.                     
+      621 +5. In the Ex 7 Manual fixes draft, record clearly that the AI 
+          +got it wrong twice: first the mb_type error, then a command th
+          +at ran without error but drew nothing (no -flags2 +export_mvs,
+          + qp=1 a no-op), found only today by looking at the frames, bec
+          +ause the tests only checked codec and size.                   
+      622 +6. Also fix the wrong Ex 8 test (test_video_yuv_histogram_real
+          +_ffmpeg expects 640 px, the histogram is 256 px) in its own co
+          +mmit "test(s2-ex8): fix expected histogram width", and note it
+          + in the Ex 8 manual-fixes draft.                              
+      623 +Run the full test suite, then propose the commits and wait. I'
+          +ll look at the frames before saying OK.                       
+      624 +````                                                          
+      625 +                                                              
+      626  **Agent log:**
+      627 
+      628  - [Full Claude Code conversation for the bonus / hand-in fixes
+           ](docs/agent_logs/bonus_handin_fixes_log.txt)
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● I've fixed the Ex 7 endpoint, made the real-ffmpeg test able to catch this
+  bug, regenerated the clip and saved three frames. The Ex 8 test fix is done
+  too. Full suite: 650 passed, 8 skipped, 92 % coverage, the same as before.
+  Nothing is committed.
+
+  1. codecview options in this ffmpeg 5.1 build
+
+  mv (pf, bf, bb), qp, mv_type/mvt (fp, bp), frame_type/ft (if, pf, bf), and
+  block ("set block partitioning structure to visualize"). There's no mb_type.
+
+  block exists, so I used it instead of drawgrid. It only draws anything if the
+  decoder also gets -export_side_data venc_params: without that, the frame is
+  pixel-identical to the vectors-only one (PSNR = inf). The lines it draws are a
+  uniform 16x16 grid, because ffmpeg 5.1's H.264 decoder exports one block per
+  macroblock. So it's the stream's real macroblock grid, but not the
+  sub-partitions (16x8, 8x8, 4x4). The README, PROMPTS.md and AI_CONTEXT.md say
+  exactly that.
+
+  2. The fix (ffmpeg_worker.py)
+
+  - Input options: -export_side_data venc_params -flags2 +export_mvs before -i.
+  - Filter: codecview=mv=pf+bf+bb:block=1, then a downscale only if the frame is
+    larger than 1280x720. qp=1 and the 2x upscale are gone.
+
+  3. Tests and docs
+
+  - Command test: checks both input options come before -i, the exact filter,
+    and that qp=1 and the upscale are gone.
+  - Real-ffmpeg test: uses a panning lavfi clip and compares the output with the
+    source using PSNR, next to a plain x264 re-encode. I checked that it
+    catches this bug: with the export options removed, the output scores 47.4
+    dB, the same as the plain re-encode, and the test fails.
+  - AI_CONTEXT.md and README are updated. The README Ex 7 section now has the
+    frames.
+
+  4. Clip and frames
+
+  - videos/ex07_motion_vectors.mp4: start=15, so 15–20 s, the bird scene. HTTP
+    200 in 1.6 s, 2.4 MB, 1280x720 + aac, 5.00 s, and /data empty afterwards. I
+    first tried 12–17 s, but the pond part has almost no motion.
+  - docs/screenshots/ex07_motion_vectors_1.png (302 KB, the bird stretching up),
+    _2.png (284 KB, the head moving left) and _3.png (283 KB, the bird settling
+    down). They're full 1280x720 with a 256-colour palette to stay under 500
+    KB. Shrinking them instead would blur the grid.
+  - They're linked in PROMPTS.md → Exercise 7 (Verification and Manual fixes)
+    and in the README.
+
+  5 and 6. Drafts
+
+  - Ex 7 draft: now says the AI got it wrong twice, then describes the fix.
+  - Ex 8 test fix: the test now expects 256x636. The histogram filter always
+    outputs that size, whatever the input. The Ex 8 draft notes it.
+
+  Your prompt is logged verbatim under Bonus.
+
+  Proposed commits, in this order
+
+  tests/test_video_worker.py has changes for both Ex 7 and Ex 8, so I'll stage
+  the Ex 7 part first and the Ex 8 part after it.
+
+  1. fix(s2-ex7): export motion vectors and draw macroblock grid with codecview:
+     ffmpeg_worker.py, the Ex 7 tests, AI_CONTEXT.md, README.md and the 3 PNGs.
+  2. test(s2-ex8): fix expected histogram width: the Ex 8 test only.
+  3. docs(s2): manual fixes and final hand-in check: PROMPTS.md,
+     docs/ex09_gop_comparison.md, docs/ex10_prompt_battle.md, plus
+     docs/agent_logs/final_handin_check_log.txt if you've saved it by then with
+     /export docs/agent_logs/final_handin_check_log.txt.
+
+  Each ends with Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>. I'll
+  wait for your OK once you've looked at the frames.
+
+✻ Worked for 10m 51s · done 3:54 PM
+
+※ recap: We're finishing the S2 hand-in, and the Ex 7 motion-vectors fix, the Ex 8 test fix and the docs updates are done and tested, but not committed. Next, look at the three Ex 7 frames in docs/screenshots and OK the three proposed commits. (turn off recaps in /config)

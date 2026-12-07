@@ -206,6 +206,13 @@ Time budget: a few minutes. If any single command would take more than ~2 minute
 
 **Manual fixes:**
 
+- We checked the source audio before choosing bitrates (`GET /video/info`: AAC LC 5.1, 48 kHz, 437.6 kbit/s), so MP3 stereo 96k is really lower than the source.
+- We checked with a test mux that this ffmpeg build (5.1.9) accepts MP3 and AC3 inside an MP4, so no codec workaround was needed.
+- The real-ffmpeg worker test showed that the track titles were missing from the output: ffmpeg 5.1's mp4 muxer drops a per-stream `title` tag (also with `-movflags use_metadata_tags` and with `.mov`). We stored the names in `handler_name` instead and changed the ffprobe summary to `stream_tags=handler_name`.
+- We kept AC3 at 5.1 / 384k instead of the 192k in our prompt (192k over 6 channels is only 32k per channel).
+- We checked the final file with ffprobe ([docs/ex05_ffprobe_output.txt](docs/ex05_ffprobe_output.txt): 20.02 s, 4 streams, only the first audio track default) and with `GET /video/info` (20.017 s, 4 streams, 480 frames), and checked that `start=580` is rejected with 400 and that `/data` was empty afterwards.
+- The log shows no code edited by hand after the agent's run.
+
 ## Exercise 6
 
 > **Note:** From Exercise 6 onward, the AI coding agent is **opencode** (not Claude Code). The prompts for each exercise are prepared in **Gemini**, and the full agent conversation logs are exported to `docs/agent_logs/`.
@@ -257,7 +264,10 @@ Requirements:
 
 **Manual fixes:**
 
-- _TODO (human): any manual fixes here_
+- We checked the endpoint live on `bbb_20s.mp4` (4 tracks: h264 + aac + mp3 + ac3, saved as [docs/ex06_tracks_response.json](docs/ex06_tracks_response.json)) and on the original `.mov` (2 tracks: the tmcd data stream has no codec name and is skipped), plus the 404/400 error cases.
+- The real-ffprobe worker test (`test_video_tracks_real_ffprobe`) was only skipped in the API container during Ex 6. In the final hand-in check we ran it in a throwaway ffmpeg container (same command as Exercise 2, `-k real`): **passed**.
+- The agent-log link pointed to a `.md` file while the log is a `.txt`; we fixed the link in the hand-in pass (commit `cf80356`). The log itself was added in a separate commit (`063cb94`).
+- The log shows no code edited by hand.
 
 ## Exercise 7
 
@@ -332,10 +342,27 @@ This shows:
   - Output: 1.74 MB MP4, 5.00s duration, h264 2560x1440 (2x scale), aac audio
 - Error cases live: `video=nope.mp4` → 404 `Video not found`; `video=../etc/passwd.mp4` → 400 `Invalid video name`; `duration=11` → 422 validation error.
 - Full test suite: `docker compose run --rm api pytest --cov=app --cov=services` → **503 passed, 6 skipped, 91% coverage**
+- Evidence frames, made after the fix in the final hand-in check (see Manual fixes). They show motion vectors plus the 16x16 macroblock grid, 15–20 s of `bbb_20s.mp4`:
+  [ex07_motion_vectors_1.png](docs/screenshots/ex07_motion_vectors_1.png), [ex07_motion_vectors_2.png](docs/screenshots/ex07_motion_vectors_2.png), [ex07_motion_vectors_3.png](docs/screenshots/ex07_motion_vectors_3.png)
 
 **Manual fixes:**
 
-- _TODO (human): any manual fixes here_
+The AI got the command wrong **twice**:
+
+1. **First command, `mb_type` error.** The targeted tests passed (43 passed, 1 skipped) because `FakeFFmpeg` only records the arguments, but the first live call returned 502. `docker compose logs ffmpeg` showed `Option 'mb_type' not found` (ffmpeg 5.1's `codecview` has no `mb_type`). The AI changed the filter to `scale=iw*2:ih*2,codecview=mv=pf+bf+bb:qp=1`, the live call returned HTTP 200, and the Ex 7 run checked both outputs (5 s of `bbb_20s.mp4` and of the `.mov`) only with ffprobe: 5.00 s, h264 2560x1440, aac.
+2. **Second command, ran without error but drew nothing.** We only found this in the final hand-in check, when we looked at the frames: the output was just the video scaled 2x, with no motion vectors and no macroblocks. Two causes:
+   - There was no `-flags2 +export_mvs`, so the decoder never exported the motion vectors for `codecview` to draw.
+   - `qp=1` is a no-op in this ffmpeg 5.1 build. With `-export_side_data venc_params` it fails with `Function not implemented`.
+
+   ffprobe, the API tests and `test_video_motion_vectors_real_ffmpeg` only checked codec, size and duration, so none of them could catch it. No Ex 7 evidence frame had been saved in `docs/` either (item 3 of the prompt).
+
+**Fix (final hand-in check, separate commit):**
+- `ffmpeg -h filter=codecview` in the worker lists `mv`, `qp`, `mv_type`, `frame_type` and `block` (no `mb_type`). The input options are now `-export_side_data venc_params -flags2 +export_mvs`, and the filter is `codecview=mv=pf+bf+bb:block=1`, followed by a downscale only if the frame is larger than 1280x720 (no more 2560x1440).
+- `block=1` draws the blocks that ffmpeg 5.1's H.264 decoder exports, which is one 16x16 block per macroblock. So the lines are the stream's **macroblock grid, not the encoder's real sub-partitioning** (16x8, 8x8, 4x4). We checked in the worker that `block=1` without `venc_params` draws nothing (PSNR = inf against the vectors-only frame).
+- `test_video_motion_vectors_real_ffmpeg` now uses a panning lavfi clip and compares the output with the source (PSNR) next to a plain x264 re-encode. With the export options removed, the test fails (47.4 dB for both), so it catches this bug.
+- New clip: `POST /video/motion-vectors?video=bbb_20s.mp4&start=15&duration=5` → HTTP 200 in 1.6 s, 2.4 MB, h264 1280x720 + aac, 5.00 s, saved as `videos/ex07_motion_vectors.mp4`. Frames: [1](docs/screenshots/ex07_motion_vectors_1.png), [2](docs/screenshots/ex07_motion_vectors_2.png), [3](docs/screenshots/ex07_motion_vectors_3.png).
+
+Also: the agent-log link pointed to a `.md` file while the log is a `.txt`; we fixed the link in the hand-in pass (commit `cf80356`).
 
 ## Exercise 8
 
@@ -415,7 +442,10 @@ scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components
 
 **Manual fixes:**
 
-- _TODO (human): any manual fixes here_
+- The first command was wrong and needed two fixes, both found from live 502 answers and `docker compose logs ffmpeg`: (1) `Option 'mode' not found` → `display_mode=2:levels_mode=0:components=7`; (2) `could not choose their formats` → `format=yuv420p` before `histogram`. We rebuilt the ffmpeg image after each fix.
+- We checked the final output with ffprobe in the worker (5.00 s, h264 256x636, aac) and extracted a frame at 2 s as [docs/screenshots/ex08_yuv_histogram.png](docs/screenshots/ex08_yuv_histogram.png).
+- The worker test `test_video_yuv_histogram_builds_fixed_command` still asserted the first filter (`mode=waveform`), so it failed at the Ex 8 commit `db7bddb`, although the Ex 8 run reported a green suite. We found this during the Exercise 10 battle review (AI B hit the failure at `db7bddb`); the assertions had been updated to the final filter in commit `8a5616a` (Ex 9 log: "Histogram test assertion updated to match actual filter args").
+- A second wrong test: `test_video_yuv_histogram_real_ffmpeg` expected a 640x480 output (the 320x240 input scaled 2x), but the `histogram` filter outputs only the histogram, always 256x636 (256 levels wide, 3 components × (200 + 12) high), as in the screenshot. It is skipped in the API container, so it only failed when we ran it in the ffmpeg container during the final hand-in check. We fixed the expected size in a separate commit (`test(s2-ex8): fix expected histogram width`); the worker code was right.
 
 ## Exercise 9
 
@@ -459,6 +489,13 @@ Requirements:
   - Results saved to `docs/ex09_gop_comparison.json` and `docs/ex09_gop_comparison.md`
   - Best compression: g=30, bf=2 (356,875 bytes, 23.4% smaller than g=12,bf=0 baseline)
 - Error cases live: `video=nope.mp4` → 404; `video=../etc/passwd.mp4` → 400; invalid combinations → 400
+
+**Manual fixes:**
+
+- We checked `GET /video/gop` live on 3 s of `bbb_20s.mp4` (69 frames: 2 I, 27 P, 40 B) and ran `POST /video/gop-compare` with (g=12, bf=0), (g=12, bf=2) and (g=30, bf=2); the results are in [docs/ex09_gop_comparison.json](docs/ex09_gop_comparison.json) and [docs/ex09_gop_comparison.md](docs/ex09_gop_comparison.md).
+- The agent needed several test fixes before the suite was green: a missing `json` import in `tests/test_endpoints.py`, the client check for a dict result, a worker test parametrization, `TempPathFactory` → `tmp_path`, a duplicate test function, and the stale Ex 8 histogram assertion (see Exercise 8).
+- Exercises 9 and 10 were committed together in `8a5616a`, including this exercise's agent log.
+- We wrote the paragraph below ourselves without AI, revised it in commit `c733035`, and in the hand-in pass (`cf80356`) it was copied word for word into [docs/ex09_gop_comparison.md](docs/ex09_gop_comparison.md) in place of the placeholder.
 
 **Paragraph without AI:**
 Looking at the three configurations tested on the Big Buck Bunny clip there is a clear difference in size between the frame types. The I-frames are the largest since they contain the complete intra-coded images. The P-frames are smaller because of the forward temporal prediction. And the B-frames are the smallest since they use bidirectional prediction. Using B-frames (g=12, bf=2) reduces the file size by 11.2% (from 466,187 bytes to 413,813 bytes) compared with bf=0. This is because B-frames usually need fewer bits to encode than P-frames. Increasing the maximum GOP length from g=12 to g=30 (bf=2) reduces the file size even more to 356,875 bytes. This is a 23.4% decrease compared with the original configuration. Since fewer I-frames are used, the encoder relies more on predicting between frames, resulting in a smaller file.
@@ -549,9 +586,42 @@ Fix the mechanical items from your hand-in review. Don't write anything that mus
 6. Start Docker if needed, run the full test suite once in this repo, and propose the commit "docs(s2): fix links, ex9 paragraph in report, AI_CONTEXT.md update, bonus". Wait for my OK.
 ````
 
+Final hand-in pass:
+
+````text
+Final hand-in pass.
+
+1. For PROMPTS.md "Manual fixes" in Exercises 5, 6, 7, 8, 9 and 10: replace the empty/TODO placeholders (and add the missing section in Exercise 9) with a DRAFT built only from what the agent logs and the docs show was verified or corrected (commands run, outputs checked, bugs found and fixed, e.g. the wrong first command in Ex 7). Write it in first person plural ("we checked…"), and start each one with "<!-- REVIEW -->" so I can find them. Don't invent checks that aren't in the logs.
+2. Search the whole repo for leftover placeholders: TODO, HUMAN, PLACEHOLDER, "Draft", "N/A (not executed)", [ ] brackets meant to be filled. List every hit with file and line.
+3. Run the full test suite in Docker once and report passed/skipped/coverage. Update the numbers in the README if they differ.
+4. Check git status is clean apart from this work and propose the commit "docs(s2): manual fixes and final hand-in check". Wait for my OK.
+````
+
+````text
+Don't commit yet. First:
+1. Ex 7 evidence: generate the motion-vectors video again with our endpoint on bbb_20s.mp4 (a few seconds is enough), save it to videos/ (gitignored), and extract 3 frames from it as PNGs into docs/screenshots/ (e.g. ex07_motion_vectors_1.png…3.png, choose frames with visible motion, keep each under ~500 KB). Link them in PROMPTS.md → Exercise 7 and in the README. Also check that PROMPTS.md → Exercise 7 clearly shows the FIRST command the AI gave and what was wrong with it (mb_type not found → fixed); if it's not explicit, add it from the Ex 7 log.
+2. Ex 8: check that the required screenshot of the YUV histogram exists in docs/screenshots/ and is linked. If not, extract one frame from the histogram endpoint output the same way.
+3. Ex 6: run the real-ffprobe worker test in the ffmpeg container now, and update the Ex 6 manual-fixes draft with the result.
+4. In docs/ex09_gop_comparison.md, label the "Observations" section clearly as "AI-generated observations (numbers from the JSON)" so it's obviously separate from our paragraph written without AI.
+5. In docs/ex10_prompt_battle.md, update the two outdated facts only (line ~99 and the typo sentence in the verdict at ~60): the typo was NOT fixed by AI A; we found it during the battle review and fixed it in dd45cf5. Don't change anything else in the verdict.
+I'll tell you when I've looked at the frames myself.
+````
+
+````text
+Yes, fix Ex 7 now, as a separate commit. But the statement asks for macroblocks AND motion vectors:
+1. First run `ffmpeg -h filter=codecview` in the worker and tell me which options this ffmpeg 5.1 build really has. If codecview has a block/partition option, use it to draw the macroblock partitions together with the vectors (mv=pf+bf+bb). If it doesn't, draw a 16x16 macroblock grid with drawgrid aligned to the original frame (before any scaling), and state honestly in the README and PROMPTS.md that it is the macroblock grid, not the encoder's real partitioning.
+2. Add -flags2 +export_mvs before -i, drop qp=1. Keep the output at a reasonable size (no 2560x1440; e.g. no upscale, or at most 1280x720) so the clip stays small.
+3. Update the command test, and make the real-ffmpeg test check something meaningful (e.g. that a frame of the output differs from the same frame decoded without codecview). Update AI_CONTEXT.md and the README.
+4. Rebuild, regenerate videos/ex07_motion_vectors.mp4 (5 s), and extract 3 frames with visible motion into docs/screenshots/ex07_motion_vectors_1..3.png (each under ~500 KB). Link them in PROMPTS.md → Exercise 7 and the README.
+5. In the Ex 7 Manual fixes draft, record clearly that the AI got it wrong twice: first the mb_type error, then a command that ran without error but drew nothing (no -flags2 +export_mvs, qp=1 a no-op), found only today by looking at the frames, because the tests only checked codec and size.
+6. Also fix the wrong Ex 8 test (test_video_yuv_histogram_real_ffmpeg expects 640 px, the histogram is 256 px) in its own commit "test(s2-ex8): fix expected histogram width", and note it in the Ex 8 manual-fixes draft.
+Run the full test suite, then propose the commits and wait. I'll look at the frames before saying OK.
+````
+
 **Agent log:**
 
 - [Full Claude Code conversation for the bonus / hand-in fixes](docs/agent_logs/bonus_handin_fixes_log.txt)
+- [Full Claude Code conversation for the final hand-in check](docs/agent_logs/final_handin_check_log.txt)
 
 **Verification:**
 

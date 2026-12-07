@@ -19,7 +19,7 @@ See [docs/ex09_gop_comparison.json](ex09_gop_comparison.json) for the full JSON 
 - **g=12, bf=2**: `IBPPPPPPPPPIBBPBPBPBBPPIBBPBPBPBPBPIBBPBBPPBPBPIBBPBPBPBBPPIBBPBBPBBPBPI`
 - **g=30, bf=2**: `IBPIPPBPPBPBBPBBPBPBBPPBPBPBPBPBPIPBBPBBPBPBPBPBPBPBPBPBBPBBPBPIBBPBPBPP`
 
-## Observations
+## AI-generated observations (numbers from the JSON)
 
 1. **Increasing GOP size (g=12 → g=30) with bf=2**: Reduces I-frame count from 7 to 4, total size drops from 414 KB to 357 KB (-13.8% vs g=12, bf=2), and I-frames also become smaller (20.9 KB → 16.3 KB average).
 

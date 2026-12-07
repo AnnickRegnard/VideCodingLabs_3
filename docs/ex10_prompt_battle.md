@@ -58,7 +58,7 @@ comparable with AI B's (whose starting point had no Ex 9 code).
 > Both agents built a working `GET /video/audio-tracks` that follows AI_CONTEXT.md and returns the same 3 tracks on `bbb_20s.mp4`.
 > AI B was about 5× faster (9 min 21 s vs ~45 min), needed no fix iterations (AI A needed 3) and added more tests (34 vs 30), at the cost of ~70 more lines of code.
 > AI A ended with a fully green suite because it also fixed the stale Ex 8 test; AI B left that pre-existing failure alone as out of scope, so "all tests pass" was not met on its side.
-> Coverage is about the same (92% vs 91%), and AI A's `cription` typo is still in the code.
+> Coverage is about the same (92% vs 91%), and AI A's `cription` typo was not fixed by AI A (we found it during the battle review and fixed it in `dd45cf5`).
 > On this table, AI B wins on speed and reliability, AI A on finishing with a green suite.
 
 ### Strengths of AI A (opencode + Nemotron 3 Ultra):
@@ -97,7 +97,7 @@ comparable with AI B's (whose starting point had no Ex 9 code).
 ## Manual Fixes
 
 - **Fixed test parametrization**: Worker test for bad output handling needed `expect_success` parameter to handle case where invalid `pict_type`/`codec_name` is gracefully skipped (returns empty list instead of error)
-- **Fixed schema typo**: `cription` → `description` in `AudioTrackInfo.bit_rate_kbps` field
+- **Schema typo not fixed by AI A**: `cription` → `description` in `AudioTrackInfo.bit_rate_kbps` was listed as fixed but was still in the code; we found it during the battle review and fixed it in `dd45cf5`
 - **Fixed ffprobe command assertion**: Worker test now checks `cmd[-1]` instead of `cmd[cmd.index("-i") + 1]` since ffprobe doesn't use `-i` flag
 
 ---
