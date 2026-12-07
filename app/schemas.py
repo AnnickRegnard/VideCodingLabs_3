@@ -273,7 +273,7 @@ class AudioTrackInfo(BaseModel):
     sample_rate_hz: Optional[int] = Field(None, description="Sample rate in Hz")
     channels: Optional[int] = Field(None, description="Number of channels")
     channel_layout: Optional[str] = Field(None, description="Channel layout, e.g. stereo, 5.1")
-    bit_rate_kbps: Optional[float] = Field(None,cription="Bitrate in kbit/s")
+    bit_rate_kbps: Optional[float] = Field(None, description="Bitrate in kbit/s")
 
 
 class AudioTracksResponse(BaseModel):
