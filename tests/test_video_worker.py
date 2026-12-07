@@ -763,8 +763,10 @@ def test_video_yuv_histogram_real_ffmpeg(tmp_path, monkeypatch):
         info = json.loads(probe.stdout)
         assert info["streams"][0]["codec_type"] == "video"
         assert info["streams"][0]["codec_name"] == "h264"
-        assert info["streams"][0]["width"] == 640  # 320 * 2 (scale)
-        assert info["streams"][0]["height"] == 480  # 240 * 2 (scale)
+        # The histogram filter outputs only the histogram, whatever the input
+        # size: 256 levels wide, 3 stacked components x (200 + 12 scale) high
+        assert info["streams"][0]["width"] == 256
+        assert info["streams"][0]["height"] == 636
         assert 0.9 <= float(info["format"]["duration"]) <= 1.1
     finally:
         server.shutdown()
