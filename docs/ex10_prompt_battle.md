@@ -24,25 +24,42 @@ Requirements:
 
 ## Comparison Table
 
-| Metric | AI A (opencode + Nemotron 3 Ultra) | AI B (Claude Code / Gemini) |
+AI B = Claude Code (Opus 5.5), given AI A's exact prompt in a detached git worktree
+(`../battle_b`) at the same starting commit `db7bddb`, without reading AI A's code.
+Full AI B diff: [agent_logs/ex10_ai_b_claude.diff](agent_logs/ex10_ai_b_claude.diff).
+
+| Metric | AI A (opencode + Nemotron 3 Ultra) | AI B (Claude Code, Opus 5.5) |
 |--------|-------------------------------------|------------------------------|
-| **Prompt given** | Same shared prompt (above) | Same shared prompt (above) |
-| **Works out of the box?** | ✅ Yes - first implementation passed all tests | ⚠️ N/A (not executed) |
-| **Lines of code added/modified** | ~450 LOC across 8 files | N/A |
-| **Unit tests passing** | 29/29 audio tests + full suite 650/650 | N/A |
-| **Coverage impact** | +1% (92% total) | N/A |
-| **Time/iterations fixing issues** | 3 iterations (2 test failures fixed) | N/A |
-| **Test coverage for new code** | 100% (schemas, router, client, worker) | N/A |
-| **Architecture compliance** | ✅ Follows AI_CONTEXT.md (worker-only FFmpeg, fixed ops, validation) | N/A |
-| **Real-world verification** | ✅ Tested with `bbb_20s.mp4` (3 tracks) and `big_buck_bunny_720p_h264.mov` (1 track) | N/A |
-| **Response format** | Clean JSON with schemas, no internal details leaked | N/A |
-| **Error handling** | 400/404/422/502 with generic messages | N/A |
+| **Prompt given** | Same shared prompt (above) | Same shared prompt (above), same starting commit `db7bddb` |
+| **Works out of the box?** | ✅ Yes, endpoint works; needed 3 test-fix iterations before the suite was green | ✅ Yes, first test run green for the new tests (33 passed + 1 skipped in API container, 17/17 worker tests in the ffmpeg container) |
+| **Lines of code added/removed** ¹ | Ex 10 code + tests ≈ **+379**: worker +67, client +28, router +23, schemas +17, tests +244 (API +128, worker +116). Whole commit `8a5616a`: +1903 / −7 in 14 files, because it also contains the Ex 9 code, docs and logs | Code + tests **+451 / −1**: worker +91, client +28, router +31/−1, schemas +20, tests +281 (API +122, worker +159). Whole diff: +560 / −3 in 9 files |
+| **Files touched** | Same 6 code/test files + README, PROMPTS, evidence JSON, battle doc, agent log (commit also bundles Ex 9 files) | 6 code/test files + README, PROMPTS, evidence JSON (9 files) |
+| **Tests added / passing** | 30 audio tests (29 passed, 1 skipped real-ffprobe in API container); full suite 650 passed, 8 skipped, 0 failed ² | 34 audio tests (17 API/client + 17 worker incl. 1 real-ffprobe on a 1 s lavfi clip), all pass; full suite 578 passed, 8 skipped, **1 failed** (pre-existing, see ³) |
+| **Coverage** | 92% total ² | 91% total (`app/routers/video.py` 100%) |
+| **Pre-existing Ex 8 failure** ³ | Fixed: commit `8a5616a` updates the stale `test_video_yuv_histogram_builds_fixed_command` assertions (`mode=waveform` → `levels_mode=0`, `display_mode=2`, `components=7`); not mentioned in its log | Detected, checked that it also fails at `db7bddb`, and left alone as out of scope for Ex 10 (reported to the user) |
+| **Time** | ~45 min | 9 min 21 s |
+| **Time / iterations fixing issues** | 3 iterations (2 test failures fixed); `cription` typo listed as fixed but still in `app/schemas.py:276` | 0 iterations, 0 manual corrections |
+| **Follows AI_CONTEXT.md conventions** | ✅ Worker-only ffprobe, fixed op, `resolve_video`, generic errors, tests with FakeFFmpeg | ✅ Same (fixed `ffprobe -select_streams a -show_entries ...`, 15 s timeout, `safe_video_path`, generic 502), rebuilt only changed images, didn't commit, left human parts as `_TODO (human)_` |
+| **Real-world verification** | ✅ `bbb_20s.mp4` (3 tracks) and `big_buck_bunny_720p_h264.mov` (1 track) | ✅ `bbb_20s.mp4` (3 tracks, HTTP 200 in 0.13 s), `.mov` (1 track, tmcd stream skipped), video-only file (0 tracks), `/data` empty afterwards |
+| **Response format** | Clean JSON, optional fields nullable, no internal details leaked | Clean JSON; optional fields nullable on purpose (documented: some containers report no per-stream bitrate, a required field would turn that into a 502) |
+| **Error handling** | 400/404/422/502 with generic messages | 400/404/422/502 with generic messages, also 502 on malformed worker data |
+
+¹ Same method for both: `git diff --numstat` (AI B: `git diff --cached` of the worktree;
+AI A: `git show --numstat 8a5616a`). AI A's commit mixes Ex 9 and Ex 10, so its Ex 10 numbers
+count only the added lines in the audio-tracks blocks of each file (approximate, ±a few shared lines).
+² AI A's suite numbers include the Ex 9 tests from the same commit, so they are not directly
+comparable with AI B's (whose starting point had no Ex 9 code).
+³ `test_video_yuv_histogram_builds_fixed_command` (Ex 8) already failed at `db7bddb`.
 
 ---
 
 ## Verdict
 
-**AI A (opencode + Nemotron 3 Ultra) wins by default** since AI B was not executed for this comparison.
+> Both agents built a working `GET /video/audio-tracks` that follows AI_CONTEXT.md and returns the same 3 tracks on `bbb_20s.mp4`.
+> AI B was about 5× faster (9 min 21 s vs ~45 min), needed no fix iterations (AI A needed 3) and added more tests (34 vs 30), at the cost of ~70 more lines of code.
+> AI A ended with a fully green suite because it also fixed the stale Ex 8 test; AI B left that pre-existing failure alone as out of scope, so "all tests pass" was not met on its side.
+> Coverage is about the same (92% vs 91%), and AI A's `cription` typo is still in the code.
+> On this table, AI B wins on speed and reliability, AI A on finishing with a green suite.
 
 ### Strengths of AI A (opencode + Nemotron 3 Ultra):
 - **Architecture adherence**: Strictly followed AI_CONTEXT.md - worker-only FFmpeg, fixed validated operations, proper validation, generic error messages
@@ -56,8 +73,11 @@ Requirements:
 - Minor typo in schema (`cription` instead of `description`) - cosmetic only
 - Took ~45 minutes for full implementation + test fixes
 
-### AI B (Claude Code / Gemini):
-- Not evaluated in this battle (would require separate session with same prompt)
+### AI B (Claude Code, Opus 5.5):
+- Run on the same prompt from the same commit (`db7bddb`) in a detached worktree, without reading AI A's code
+- New tests green on the first run; verified live on 3 files plus the error cases; no manual corrections
+- Optional fields made nullable on purpose, and the difference from the spec is documented
+- Left the pre-existing Ex 8 test failure unfixed (out of scope), so the full suite had 1 failure
 
 ---
 
@@ -84,4 +104,5 @@ Requirements:
 
 ## Agent Log
 
-- [Full opencode conversation for exercise 10](agent_logs/ex10_prompt_battle_log.txt)
+- AI A: [Full opencode conversation for exercise 10](agent_logs/ex10_prompt_battle_log.txt)
+- AI B: [Full Claude Code conversation (AI B side)](agent_logs/ex10_ai_b_claude_log.txt), [AI B diff](agent_logs/ex10_ai_b_claude.diff)

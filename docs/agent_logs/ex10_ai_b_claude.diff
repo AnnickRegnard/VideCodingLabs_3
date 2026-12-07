@@ -1,0 +1,715 @@
+diff --git a/PROMPTS.md b/PROMPTS.md
+index 13b041f..059dc43 100644
+--- a/PROMPTS.md
++++ b/PROMPTS.md
+@@ -431,12 +431,63 @@ scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components
+ 
+ **Prompt(s):**
+ 
++````text
++Implement Exercise 10 (Audio tracks endpoint) ONLY. Follow all rules in AI_CONTEXT.md.
++
++Requirements:
++1. Create a new endpoint `GET /video/audio-tracks` that takes a `video` filename query parameter (validated against `/videos` just like `/video/info`).
++2. Add a dedicated, fixed validated operation in `ffmpeg_worker.py` (using `ffprobe` JSON output to extract only audio streams) and the corresponding method in `services/ffmpeg_client.py` (never run `ffprobe` directly in the API container and never create a generic command endpoint).
++3. Return a clean JSON response (with Pydantic schemas in `app/schemas.py`) containing:
++   - `filename`: the input file name
++   - `audio_track_count`: number of audio tracks (`int`)
++   - `audio_tracks`: list of objects, each with `index` (`int`), `codec` (`str`), `sample_rate_hz` (`int`), `channels` (`int`), `channel_layout` (`str`), `bit_rate_kbps` (`float`).
++4. Add unit tests for the endpoint (mocking `FFmpegClient`) and worker tests (using tiny 1-2s `lavfi` `testsrc` clips, never the full movie).
++5. Verify the endpoint for real against the running Docker Compose services using `bbb_20s.mp4` (which must show 3 audio tracks: AAC mono, MP3 stereo, AC3 5.1), and save the real JSON response as evidence in `docs/ex10_audio_tracks_response.json`.
++6. Update `PROMPTS.md` under `## Exercise 10` with this prompt verbatim, the comparison table, verification steps, and a placeholder for Manual fixes. Save the agent log to `docs/agent_logs/ex10_prompt_battle_log.txt`.
++7. Update the endpoints section and status table in `README.md` (marking all Exercises 1-10 as completed ✅).
++8. Run the full test suite (`docker compose run --rm api pytest --cov=app --cov=services`) and ensure all tests pass with coverage >= 70%.
++9. Propose a commit message (e.g., `feat(s2): add audio tracks endpoint (ex10)`) and wait for my OK before committing.
++````
++
++**Comparison table (prompt battle):**
++
++AI B = Claude Code (Opus 5.5), run in the detached worktree `battle_b` from commit `db7bddb`, without looking at AI A's implementation. The AI A column and the verdict are left for the human.
++
++| Criterion | AI A | AI B (Claude Code) |
++|-----------|------|--------------------|
++| Files changed | _TODO (human)_ | `ffmpeg_worker.py`, `services/ffmpeg_client.py`, `app/routers/video.py`, `app/schemas.py`, 2 test files, README, PROMPTS, evidence JSON |
++| Worker command | _TODO (human)_ | Fixed `ffprobe -v error -protocol_whitelist file -select_streams a -show_entries stream=index,codec_name,sample_rate,channels,channel_layout,bit_rate -print_format json <file>`, 15 s timeout |
++| Parsing / validation | _TODO (human)_ | In the worker: numeric strings → int (ASCII digits only), text capped at 64 printable chars, bit/s → kbit/s (1 decimal); streams without index or codec dropped; missing values → `null` (schema fields are `Optional`) |
++| Error handling | _TODO (human)_ | 400 bad name, 404 missing video, 422 missing/too-long param, 502 fixed message on worker failure or malformed worker data |
++| Tests added | _TODO (human)_ | 34 (17 API/client with mocked worker, 17 worker incl. 1 real-ffprobe on a 1 s lavfi clip) |
++| Live result on `bbb_20s.mp4` | _TODO (human)_ | 3 tracks: aac mono 97.2 kb/s, mp3 stereo 96.0 kb/s, ac3 5.1(side) 384.0 kb/s, all 48 kHz |
++| Full suite | _TODO (human)_ | 578 passed, 8 skipped, 1 failed (pre-existing Ex 8 test, see Verification), 91 % coverage |
++| Prompt followed / issues | _TODO (human)_ | _TODO (human)_ |
++| Winner | _TODO (human)_ | |
++
+ **Agent log:**
+ 
++- [Full Claude Code conversation for exercise 10](docs/agent_logs/ex10_prompt_battle_log.txt)
++
+ **Verification:**
+ 
++- Targeted tests in the API container: `pytest tests/test_endpoints.py tests/test_video_worker.py -k audio_tracks` → **33 passed, 1 skipped** (the real-ffprobe test; the API image has no ffmpeg).
++- Worker tests with **real ffprobe** in a throwaway ffmpeg container (same command as Exercise 2, `-k audio_tracks`) → **17 passed**. `test_video_audio_tracks_real_ffprobe`: 1-second 160x120 `testsrc` + sine clip with AAC mono and AC3 stereo → only the 2 audio streams (index 1 aac mono, index 2 ac3 stereo, 48 kHz, bitrate > 0); the video stream is not listed, no path in the answer.
++- Live in compose: `GET /video/audio-tracks?video=bbb_20s.mp4` → HTTP 200 in **0.13 s** (ffprobe ~60 ms in the worker log):
++  ```json
++  {"filename": "bbb_20s.mp4", "audio_track_count": 3, "audio_tracks": [
++    {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1, "channel_layout": "mono", "bit_rate_kbps": 97.2},
++    {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2, "channel_layout": "stereo", "bit_rate_kbps": 96.0},
++    {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6, "channel_layout": "5.1(side)", "bit_rate_kbps": 384.0}]}
++  ```
++  Saved as [docs/ex10_audio_tracks_response.json](docs/ex10_audio_tracks_response.json).
++- Other live checks: `big_buck_bunny_720p_h264.mov` → 1 track (index 2, aac 5.1, 48 kHz, 437.6 kb/s; the tmcd data stream at index 1 is not listed); `bbb_chroma_420.mp4` (video only) → `audio_track_count` 0; `nope.mp4` → 404 `Video not found`; `../etc/passwd.mp4` and `notes.txt` → 400 `Invalid video name`; no `video` → 422. `/data` empty afterwards.
++- Full suite: `docker compose run --rm api pytest --cov=app --cov=services` → **578 passed, 8 skipped, 1 failed, 91 % coverage** (`app/routers/video.py` 100 %). The failure is pre-existing and unrelated to Ex 10: `test_video_yuv_histogram_builds_fixed_command` (Ex 8) still asserts `mode=waveform`, but the Ex 8 fix changed the filter to `levels_mode=0`.
++
+ **Manual fixes:**
+ 
++- _TODO (human): any manual fixes here_
++
+ ## Bonus
+ 
+ **Prompt(s):**
+diff --git a/README.md b/README.md
+index ba1720e..0e7306a 100644
+--- a/README.md
++++ b/README.md
+@@ -192,6 +192,32 @@ curl.exe -X POST -o videos/yuv_histogram.mp4 "http://127.0.0.1:8000/video/yuv-hi
+ 
+ Output verified with ffprobe: 5s duration, h264 256x636 (histogram display), aac audio. Screenshot: [docs/screenshots/ex08_yuv_histogram.png](docs/screenshots/ex08_yuv_histogram.png).
+ 
++### `GET /video/audio-tracks` (Exercise 10)
++
++Lists only the **audio** streams of a source video. The worker runs one fixed `ffprobe -select_streams a` (header read only, nothing written). Query param: `video` (plain file name from `/video/list`; 400 for paths, 404 if missing).
++
++- **filename**: the input file name
++- **audio_track_count**: number of audio streams (0 for a video without audio)
++- **audio_tracks**: one object per audio stream with `index` (stream index in the file), `codec`, `sample_rate_hz`, `channels`, `channel_layout`, `bit_rate_kbps`. A value ffprobe does not report is `null`.
++
++```powershell
++curl.exe "http://127.0.0.1:8000/video/audio-tracks?video=bbb_20s.mp4"
++```
++
++Response on `bbb_20s.mp4` from Exercise 5 (full: [docs/ex10_audio_tracks_response.json](docs/ex10_audio_tracks_response.json)):
++
++```json
++{
++  "filename": "bbb_20s.mp4",
++  "audio_track_count": 3,
++  "audio_tracks": [
++    {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1, "channel_layout": "mono", "bit_rate_kbps": 97.2},
++    {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2, "channel_layout": "stereo", "bit_rate_kbps": 96.0},
++    {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6, "channel_layout": "5.1(side)", "bit_rate_kbps": 384.0}
++  ]
++}
++```
++
+ ## Exercise status
+ 
+ | Exercise | Topic | Endpoint(s) | Status |
+@@ -204,5 +230,5 @@ Output verified with ffprobe: 5s duration, h264 256x636 (histogram display), aac
+ | 6 | Track counter: list all streams with index, type, codec, [response](docs/ex06_tracks_response.json) | `GET /video/tracks` | ✅ Done |
+ | 7 | Macroblocks & motion vectors: codecview filter (mv + qp), [ffprobe output](#post-video-motion-vectors-exercise-7) | `POST /video/motion-vectors` | ✅ Done |
+ | 8 | YUV histogram: histogram filter (waveform stacked), [screenshot](docs/screenshots/ex08_yuv_histogram.png) | `POST /video/yuv-histogram` | ✅ Done |
+-| 9 | | | ⬜ To do |
+-| 10 | | | ⬜ To do |
++| 9 | _TODO (human): topic_ | | ✅ Done |
++| 10 | Audio tracks: codec, sample rate, channels, layout and bitrate of every audio stream, [response](docs/ex10_audio_tracks_response.json) | `GET /video/audio-tracks` | ✅ Done |
+diff --git a/app/routers/video.py b/app/routers/video.py
+index a04ce4c..352a345 100644
+--- a/app/routers/video.py
++++ b/app/routers/video.py
+@@ -6,6 +6,7 @@ POST /video/chroma      re-encode a segment with 4:4:4 / 4:2:2 / 4:2:0 chroma (E
+ POST /video/chroma/compare  sizes of the same segment in the three modes (Ex 3)
+ GET  /video/info        codec, profile/level, bitrate, fps, pix_fmt... via ffprobe (Ex 4)
+ POST /video/bbb-container  20 s cut + AAC mono / MP3 stereo / AC3 tracks in one MP4 (Ex 5)
++GET  /video/audio-tracks   codec, sample rate, channels, layout, bitrate per audio stream (Ex 10)
+ 
+ Source videos are referenced by plain file name only and resolved inside
+ /videos (mounted read-only). FFmpeg runs only in the worker.
+@@ -16,13 +17,14 @@ from typing import Optional
+ 
+ from fastapi import APIRouter, HTTPException, Query
+ from fastapi.responses import FileResponse
++from pydantic import ValidationError
+ from starlette.background import BackgroundTask
+ 
+ from app.errors import public_error
+ from app.limits import image_job
+ from app.schemas import (ChromaCompareResponse, ChromaModeResult, VideoInfoResponse,
+                          VideoListResponse, VideoTracksResponse, MotionVectorsResponse,
+-                         YUVHistogramResponse)
++                         YUVHistogramResponse, VideoAudioTracksResponse)
+ from services.ffmpeg_client import get_ffmpeg_client, list_videos, resolve_video
+ from services.video_info import summarize_probe
+ 
+@@ -298,6 +300,34 @@ def video_tracks(
+     return VideoTracksResponse(filename=source.name, **tracks_data)
+ 
+ 
++# ============================================================
++# S2 Ex 10: audio tracks
++# ============================================================
++
++# Plain `def` and no @image_job, like /video/info: a header-only ffprobe
++@router.get("/audio-tracks", response_model=VideoAudioTracksResponse)
++def video_audio_tracks(
++    video: str = Query(..., max_length=255,
++                       description="Source video file name, see GET /video/list"),
++) -> VideoAudioTracksResponse:
++    """Audio tracks of a source video, read with ffprobe in the worker.
++
++    For every audio stream: index, codec, sample rate (Hz), channels,
++    channel layout and bitrate (kbit/s). Values ffprobe does not report
++    are null.
++    """
++    source = _source_video(video)
++    try:
++        data = get_ffmpeg_client().get_audio_tracks(source.name)
++    except Exception as e:
++        raise public_error(502, "Video audio tracks failed", e)
++    try:
++        return VideoAudioTracksResponse(filename=source.name, **data)
++    except ValidationError as e:
++        # Worker answered with tracks of the wrong shape: same generic 502
++        raise public_error(502, "Video audio tracks failed", e)
++
++
+ # ============================================================
+ # S2 Ex 7: macroblocks and motion vectors
+ # ============================================================
+diff --git a/app/schemas.py b/app/schemas.py
+index f4f04b9..1c40be7 100644
+--- a/app/schemas.py
++++ b/app/schemas.py
+@@ -204,6 +204,26 @@ class VideoTracksResponse(BaseModel):
+     tracks: List[TrackInfo] = Field(..., description="List of tracks with index, type, codec")
+ 
+ 
++class AudioTrackInfo(BaseModel):
++    """One audio stream in GET /video/audio-tracks (S2 Ex 10).
++
++    Values ffprobe does not report for a stream are null.
++    """
++    index: int = Field(..., description="Stream index in the file")
++    codec: str = Field(..., description="Codec name, e.g. aac, mp3, ac3")
++    sample_rate_hz: Optional[int] = Field(None, description="Sample rate in Hz")
++    channels: Optional[int] = Field(None, description="Number of channels")
++    channel_layout: Optional[str] = Field(None, description="Layout, e.g. mono, stereo, 5.1(side)")
++    bit_rate_kbps: Optional[float] = Field(None, description="Stream bitrate in kbit/s")
++
++
++class VideoAudioTracksResponse(BaseModel):
++    """Response for GET /video/audio-tracks (S2 Ex 10)."""
++    filename: str = Field(..., description="Source video file name")
++    audio_track_count: int = Field(..., description="Number of audio streams")
++    audio_tracks: List[AudioTrackInfo] = Field(..., description="Audio streams in file order")
++
++
+ class MotionVectorsResponse(BaseModel):
+     """Response for POST /video/motion-vectors (S2 Ex 7)."""
+     filename: str = Field(..., description="Source video file name")
+diff --git a/docs/ex10_audio_tracks_response.json b/docs/ex10_audio_tracks_response.json
+new file mode 100644
+index 0000000..df504f1
+--- /dev/null
++++ b/docs/ex10_audio_tracks_response.json
+@@ -0,0 +1,30 @@
++{
++  "filename": "bbb_20s.mp4",
++  "audio_track_count": 3,
++  "audio_tracks": [
++    {
++      "index": 1,
++      "codec": "aac",
++      "sample_rate_hz": 48000,
++      "channels": 1,
++      "channel_layout": "mono",
++      "bit_rate_kbps": 97.2
++    },
++    {
++      "index": 2,
++      "codec": "mp3",
++      "sample_rate_hz": 48000,
++      "channels": 2,
++      "channel_layout": "stereo",
++      "bit_rate_kbps": 96.0
++    },
++    {
++      "index": 3,
++      "codec": "ac3",
++      "sample_rate_hz": 48000,
++      "channels": 6,
++      "channel_layout": "5.1(side)",
++      "bit_rate_kbps": 384.0
++    }
++  ]
++}
+diff --git a/ffmpeg_worker.py b/ffmpeg_worker.py
+index 655facf..a46ee88 100644
+--- a/ffmpeg_worker.py
++++ b/ffmpeg_worker.py
+@@ -95,6 +95,12 @@ VIDEO_CHROMA_CRF = 23
+ # timeout. Its JSON is returned (without the file path) for the API to parse.
+ VIDEO_PROBE_TIMEOUT_S = 15
+ 
++# POST /video/audio-tracks (S2 Ex 10): only these stream fields are read from
++# ffprobe (-show_entries), and text values are capped to this many characters
++# before they are sent back (codec names and layouts are short, e.g. "5.1(side)").
++AUDIO_TRACK_ENTRIES = "stream=index,codec_name,sample_rate,channels,channel_layout,bit_rate"
++AUDIO_TEXT_MAX_LEN = 64
++
+ # POST /video/bbb-container (S2 Ex 5): a 20 s cut of the source packaged as
+ # one MP4 with the video + three audio tracks. Each step is a fixed command:
+ # (a) cut the video (re-encoded for an exact cut, no audio), (b) export the
+@@ -173,6 +179,50 @@ def parse_ffmpeg_version(stdout):
+     return match.group(1) if match else None
+ 
+ 
++def _to_int(value):
++    """int from an ffprobe value (ints, or numbers as strings like "48000"); else None."""
++    if isinstance(value, bool):
++        return None
++    if isinstance(value, int):
++        return value
++    # isascii(): isdigit() alone also accepts digits such as "²" that int() rejects
++    if isinstance(value, str) and value.isascii() and value.isdigit() and len(value) <= 12:
++        return int(value)
++    return None
++
++
++def _short_text(value):
++    """A short plain string from ffprobe (codec name, layout); else None."""
++    if isinstance(value, str) and 0 < len(value) <= AUDIO_TEXT_MAX_LEN \
++            and value.isprintable():
++        return value
++    return None
++
++
++def _audio_track(stream):
++    """One clean audio-track dict from an ffprobe stream, or None if unusable.
++
++    index and codec are required; the other values are null when ffprobe
++    does not report them (e.g. no per-stream bit_rate in some containers).
++    bit_rate (bit/s) is converted to kbit/s with one decimal.
++    """
++    if not isinstance(stream, dict):
++        return None
++    index = _to_int(stream.get("index"))
++    codec = _short_text(stream.get("codec_name"))
++    if index is None or codec is None:
++        return None
++    bit_rate = _to_int(stream.get("bit_rate"))
++    return {
++        "index": index,
++        "codec": codec,
++        "sample_rate_hz": _to_int(stream.get("sample_rate")),
++        "channels": _to_int(stream.get("channels")),
++        "channel_layout": _short_text(stream.get("channel_layout")),
++        "bit_rate_kbps": round(bit_rate / 1000, 1) if bit_rate is not None else None,
++    }
++
++
+ def _logged(handler_method):
+     """Log client IP, method, path, HTTP status and duration of a request.
+ 
+@@ -258,6 +308,8 @@ class FFmpegHandler(BaseHTTPRequestHandler):
+             self._handle_video_probe(data)
+         elif path == "/video/tracks":
+             self._handle_video_tracks(data)
++        elif path == "/video/audio-tracks":
++            self._handle_video_audio_tracks(data)
+         elif path == "/video/motion-vectors":
+             self._handle_video_motion_vectors(data)
+         elif path == "/video/yuv-histogram":
+@@ -641,6 +693,45 @@ class FFmpegHandler(BaseHTTPRequestHandler):
+                 tracks.append({"index": index, "type": codec_type, "codec": codec_name})
+         self._send_json({"success": True, "track_count": len(tracks), "tracks": tracks})
+ 
++    def _handle_video_audio_tracks(self, data):
++        """Return the audio tracks of a source video (S2 Ex 10).
++
++        Input: {"input_video": name} (a plain name in VIDEOS_DIR, same rules
++        as /video/probe). Fixed command: ffprobe with -select_streams a, so
++        only audio streams are listed, and -show_entries limited to
++        AUDIO_TRACK_ENTRIES. The answer is {"success": true,
++        "audio_track_count": n, "audio_tracks": [{index, codec,
++        sample_rate_hz, channels, channel_layout, bit_rate_kbps}, ...]};
++        values ffprobe does not report are null. Nothing is written to /data.
++        """
++        input_path = safe_video_path(data.get("input_video"))
++        if input_path is None:
++            self._send_error(400, "input_video must be a plain video file name")
++            return
++        if not os.path.isfile(input_path):
++            self._send_error(404, "Input video not found")
++            return
++        cmd = ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
++               "-select_streams", "a", "-show_entries", AUDIO_TRACK_ENTRIES,
++               "-print_format", "json", input_path]
++        result = self._run_ffmpeg(cmd, timeout=VIDEO_PROBE_TIMEOUT_S)
++        if not result.get("success"):
++            self._send_result(result)
++            return
++        try:
++            probe = json.loads(result.get("stdout") or "")
++            streams = probe.get("streams", [])
++            if not isinstance(streams, list):
++                raise ValueError("unexpected ffprobe JSON layout")
++        except (ValueError, AttributeError):
++            logger.warning("ffprobe output not recognised: %r",
++                           (result.get("stdout") or "")[:200])
++            self._send_result({"success": False, "error": "ffprobe output not recognised"})
++            return
++        tracks = [t for t in (_audio_track(s) for s in streams) if t is not None]
++        self._send_json({"success": True, "audio_track_count": len(tracks),
++                         "audio_tracks": tracks})
++
+     def _handle_video_motion_vectors(self, data):
+         """Generate a video visualizing macroblocks and motion vectors (S2 Ex 7).
+ 
+diff --git a/services/ffmpeg_client.py b/services/ffmpeg_client.py
+index a94585a..2da62cd 100644
+--- a/services/ffmpeg_client.py
++++ b/services/ffmpeg_client.py
+@@ -462,6 +462,34 @@ class FFmpegClient:
+             raise RuntimeError("FFmpeg /video/tracks returned invalid data")
+         return {"track_count": track_count, "tracks": tracks}
+ 
++    def get_audio_tracks(self, video: str) -> Dict[str, Any]:
++        """Audio streams of a source video through the worker's /video/audio-tracks (S2 Ex 10).
++
++        Returns {"audio_track_count": int, "audio_tracks": [{"index", "codec",
++        "sample_rate_hz", "channels", "channel_layout", "bit_rate_kbps"}, ...]}.
++        Nothing is written to the shared data dir.
++
++        Raises:
++            RuntimeError: worker not configured, unreachable or failing.
++        """
++        if not self.base_url:
++            raise RuntimeError("FFMPEG_SERVICE_URL is not set")
++        try:
++            response = requests.post(f"{self.base_url}/video/audio-tracks",
++                                     json={"input_video": video},
++                                     timeout=self.PROBE_HTTP_TIMEOUT_S)
++            result = response.json()
++        except (requests.RequestException, ValueError) as e:
++            raise RuntimeError(f"FFmpeg worker /video/audio-tracks unreachable: {e}") from e
++        if not isinstance(result, dict) or response.status_code != 200 \
++                or not result.get("success"):
++            raise RuntimeError(f"FFmpeg /video/audio-tracks failed: HTTP {response.status_code}")
++        count = result.get("audio_track_count")
++        tracks = result.get("audio_tracks")
++        if not isinstance(count, int) or not isinstance(tracks, list) or count != len(tracks):
++            raise RuntimeError("FFmpeg /video/audio-tracks returned invalid data")
++        return {"audio_track_count": count, "audio_tracks": tracks}
++
+     def motion_vectors_video(self, video: str, start: int = 0, duration: int = 5) -> Path:
+         """Generate a video visualizing macroblocks and motion vectors (S2 Ex 7).
+ 
+diff --git a/tests/test_endpoints.py b/tests/test_endpoints.py
+index 474182a..ebcd7d2 100644
+--- a/tests/test_endpoints.py
++++ b/tests/test_endpoints.py
+@@ -7,6 +7,7 @@ import numpy as np
+ from unittest.mock import patch, MagicMock
+ from PIL import Image
+ import pytest
++import requests
+ from fastapi.testclient import TestClient
+ 
+ from app.main import app
+@@ -1180,6 +1181,127 @@ def test_ffmpeg_client_get_video_tracks_calls_worker(tmp_path, status, body, ok)
+     assert list(tmp_path.iterdir()) == []      # nothing written to the shared dir
+ 
+ 
++# ============================================================
++# S2 Ex 10: GET /video/audio-tracks
++# ============================================================
++
++AUDIO_TRACKS = [
++    {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1,
++     "channel_layout": "mono", "bit_rate_kbps": 97.2},
++    {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2,
++     "channel_layout": "stereo", "bit_rate_kbps": 96.0},
++    {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6,
++     "channel_layout": "5.1(side)", "bit_rate_kbps": 384.0},
++]
++
++
++@patch(VIDEO_CLIENT_PATCH)
++def test_video_audio_tracks_success(mock_get_client, videos):
++    """Audio tracks: file name, count and one entry per audio stream."""
++    mock_get_client.return_value.get_audio_tracks.return_value = {
++        "audio_track_count": 3, "audio_tracks": AUDIO_TRACKS}
++    response = client.get("/video/audio-tracks", params={"video": "clip.mp4"})
++    assert response.status_code == 200
++    assert response.json() == {"filename": "clip.mp4", "audio_track_count": 3,
++                               "audio_tracks": AUDIO_TRACKS}
++    mock_get_client.return_value.get_audio_tracks.assert_called_once_with("clip.mp4")
++
++
++@patch(VIDEO_CLIENT_PATCH)
++def test_video_audio_tracks_no_audio_and_nulls(mock_get_client, videos):
++    """No audio: count 0. Values the worker could not read stay null."""
++    mock_get_client.return_value.get_audio_tracks.return_value = {
++        "audio_track_count": 0, "audio_tracks": []}
++    body = client.get("/video/audio-tracks", params={"video": "clip.mp4"}).json()
++    assert body == {"filename": "clip.mp4", "audio_track_count": 0, "audio_tracks": []}
++
++    mock_get_client.return_value.get_audio_tracks.return_value = {
++        "audio_track_count": 1, "audio_tracks": [{"index": 1, "codec": "opus"}]}
++    body = client.get("/video/audio-tracks", params={"video": "clip.mp4"}).json()
++    assert body["audio_tracks"] == [{"index": 1, "codec": "opus", "sample_rate_hz": None,
++                                     "channels": None, "channel_layout": None,
++                                     "bit_rate_kbps": None}]
++
++
++@patch(VIDEO_CLIENT_PATCH)
++def test_video_audio_tracks_unknown_and_invalid_video(mock_get_client, videos):
++    """Unknown video: 404; path tricks: 400; missing/too long param: 422; worker not called."""
++    response = client.get("/video/audio-tracks", params={"video": "missing.mp4"})
++    assert response.status_code == 404 and response.json() == {"detail": "Video not found"}
++    for bad in ("../secret.mp4", "notes.txt", "/etc/passwd"):
++        response = client.get("/video/audio-tracks", params={"video": bad})
++        assert response.status_code == 400
++        assert bad not in response.text
++    assert client.get("/video/audio-tracks").status_code == 422
++    assert client.get("/video/audio-tracks",
++                      params={"video": "a" * 256 + ".mp4"}).status_code == 422
++    mock_get_client.return_value.get_audio_tracks.assert_not_called()
++
++
++@pytest.mark.parametrize("failure", [
++    {"side_effect": RuntimeError("FFmpeg /video/audio-tracks failed: HTTP 500 /videos/clip.mp4")},
++    # worker answered, but a track has the wrong shape (no codec)
++    {"return_value": {"audio_track_count": 1, "audio_tracks": [{"index": 1}]}},
++])
++@patch(VIDEO_CLIENT_PATCH)
++def test_video_audio_tracks_worker_failure_is_generic(mock_get_client, failure, videos):
++    """Worker failure or bad data: 502 with a fixed message, no internal details."""
++    mock_get_client.return_value.get_audio_tracks.configure_mock(**failure)
++    response = client.get("/video/audio-tracks", params={"video": "clip.mp4"})
++    assert response.status_code == 502
++    assert response.json() == {"detail": "Video audio tracks failed"}
++
++
++def test_ffmpeg_client_get_audio_tracks_without_service_url(monkeypatch, tmp_path):
++    """No FFMPEG_SERVICE_URL: the client raises instead of calling anything."""
++    from services.ffmpeg_client import FFmpegClient
++    monkeypatch.delenv("FFMPEG_SERVICE_URL", raising=False)
++    with pytest.raises(RuntimeError):
++        FFmpegClient(shared_data_dir=str(tmp_path)).get_audio_tracks("clip.mp4")
++
++
++@pytest.mark.parametrize("status,body,ok", [
++    (200, {"success": True, "audio_track_count": 3, "audio_tracks": AUDIO_TRACKS}, True),
++    (200, {"success": True, "audio_track_count": 0, "audio_tracks": []}, True),
++    (200, {"success": True}, False),                                     # missing fields
++    (200, {"success": True, "audio_track_count": "3", "audio_tracks": AUDIO_TRACKS}, False),
++    (200, {"success": True, "audio_track_count": 2, "audio_tracks": AUDIO_TRACKS}, False),
++    (200, {"success": True, "audio_track_count": 1, "audio_tracks": "x"}, False),
++    (200, {"success": False, "error": "FFmpeg operation failed"}, False),
++    (404, {"success": False, "error": "Input video not found"}, False),
++    (200, ["not", "a", "dict"], False),
++    (200, ValueError("no JSON"), False),
++    (None, requests.ConnectionError("worker down"), False),
++])
++def test_ffmpeg_client_get_audio_tracks_calls_worker(tmp_path, status, body, ok):
++    """The client sends only the video name; anything but the expected structure raises."""
++    from services.ffmpeg_client import FFmpegClient
++    fc = FFmpegClient(base_url="http://ffmpeg:8080", shared_data_dir=str(tmp_path))
++
++    def fake_post(url, json, timeout):
++        assert url == "http://ffmpeg:8080/video/audio-tracks"
++        assert json == {"input_video": "clip.mp4"}
++        assert timeout == FFmpegClient.PROBE_HTTP_TIMEOUT_S
++        if isinstance(body, requests.RequestException):
++            raise body
++        response = MagicMock(status_code=status)
++        if isinstance(body, Exception):
++            response.json.side_effect = body
++        else:
++            response.json.return_value = body
++        return response
++
++    with patch("services.ffmpeg_client.requests.post", side_effect=fake_post):
++        if ok:
++            result = fc.get_audio_tracks("clip.mp4")
++            assert result == {"audio_track_count": body["audio_track_count"],
++                              "audio_tracks": body["audio_tracks"]}
++        else:
++            with pytest.raises(RuntimeError):
++                fc.get_audio_tracks("clip.mp4")
++    assert list(tmp_path.iterdir()) == []      # nothing written to the shared dir
++
++
+ # ============================================================
+ # S2 Ex 5: POST /video/bbb-container
+ # ============================================================
+diff --git a/tests/test_video_worker.py b/tests/test_video_worker.py
+index 6fe15ce..e975879 100644
+--- a/tests/test_video_worker.py
++++ b/tests/test_video_worker.py
+@@ -540,6 +540,165 @@ def test_video_tracks_real_ffprobe(tmp_path, monkeypatch):
+         server.server_close()
+ 
+ 
++# ============================================================
++# /video/audio-tracks (S2 Ex 10)
++# ============================================================
++
++# What ffprobe -select_streams a prints for bbb_20s.mp4 (Ex 5): numbers as strings
++FAKE_AUDIO_STDOUT = json.dumps({
++    "programs": [],
++    "streams": [
++        {"index": 1, "codec_name": "aac", "sample_rate": "48000", "channels": 1,
++         "channel_layout": "mono", "bit_rate": "97151"},
++        {"index": 2, "codec_name": "mp3", "sample_rate": "48000", "channels": 2,
++         "channel_layout": "stereo", "bit_rate": "96000"},
++        {"index": 3, "codec_name": "ac3", "sample_rate": "48000", "channels": 6,
++         "channel_layout": "5.1(side)", "bit_rate": "384000"},
++    ],
++})
++
++
++def _audio_tracks(base, **overrides):
++    payload = {"input_video": "clip.mov", **overrides}
++    payload = {k: v for k, v in payload.items() if v is not None}
++    return requests.post(f"{base}/video/audio-tracks", json=payload, timeout=5)
++
++
++def test_video_audio_tracks_fixed_command(chroma_worker):
++    """Fixed audio-only ffprobe, short timeout; numbers parsed, bitrate in kbit/s."""
++    base, fake, videos_dir, data_dir = chroma_worker
++    fake.probe_stdout = FAKE_AUDIO_STDOUT
++    r = _audio_tracks(base)
++    assert r.status_code == 200
++    assert r.json() == {
++        "success": True,
++        "audio_track_count": 3,
++        "audio_tracks": [
++            {"index": 1, "codec": "aac", "sample_rate_hz": 48000, "channels": 1,
++             "channel_layout": "mono", "bit_rate_kbps": 97.2},
++            {"index": 2, "codec": "mp3", "sample_rate_hz": 48000, "channels": 2,
++             "channel_layout": "stereo", "bit_rate_kbps": 96.0},
++            {"index": 3, "codec": "ac3", "sample_rate_hz": 48000, "channels": 6,
++             "channel_layout": "5.1(side)", "bit_rate_kbps": 384.0},
++        ],
++    }
++    (cmd,) = fake.commands
++    assert cmd == ["ffprobe", "-v", "error", "-protocol_whitelist", "file",
++                   "-select_streams", "a", "-show_entries",
++                   "stream=index,codec_name,sample_rate,channels,channel_layout,bit_rate",
++                   "-print_format", "json", str((videos_dir / "clip.mov").resolve())]
++    assert fake.kwargs[0]["timeout"] == ffmpeg_worker.VIDEO_PROBE_TIMEOUT_S
++    assert list(data_dir.iterdir()) == []      # nothing written to /data
++
++
++def test_video_audio_tracks_no_audio(chroma_worker):
++    """A video without audio: count 0, empty list (not an error)."""
++    base, fake, _, _ = chroma_worker
++    fake.probe_stdout = json.dumps({"programs": [], "streams": []})
++    assert _audio_tracks(base).json() == {"success": True, "audio_track_count": 0,
++                                          "audio_tracks": []}
++
++
++def test_video_audio_tracks_missing_or_odd_values(chroma_worker):
++    """Missing/odd values become null; streams without index or codec are dropped."""
++    base, fake, _, _ = chroma_worker
++    fake.probe_stdout = json.dumps({"streams": [
++        {"index": 1, "codec_name": "opus"},                         # only required fields
++        {"index": 2, "codec_name": "aac", "sample_rate": "-1", "channels": True,
++         "channel_layout": "x" * 65, "bit_rate": "N/A"},
++        {"index": 3, "codec_name": "aac", "sample_rate": "４８０００",  # non-ASCII digits
++         "channel_layout": "bad\nlayout", "bit_rate": 1.5},
++        {"codec_name": "mp3"},                                       # no index
++        {"index": "x", "codec_name": "mp3"},                         # bad index
++        {"index": 4},                                                # no codec
++        "not a dict",
++    ]})
++    body = _audio_tracks(base).json()
++    nulls = {"sample_rate_hz": None, "channels": None, "channel_layout": None,
++             "bit_rate_kbps": None}
++    assert body == {"success": True, "audio_track_count": 3, "audio_tracks": [
++        {"index": 1, "codec": "opus", **nulls},
++        {"index": 2, "codec": "aac", **nulls},
++        {"index": 3, "codec": "aac", **nulls},
++    ]}
++
++
++@pytest.mark.parametrize("overrides", [
++    {"input_video": None}, {"input_video": "../outside.mp4"},
++    {"input_video": "/etc/passwd"}, {"input_video": "clip.txt"},
++    {"input_video": ["clip.mov"]}, {"input_video": "-show_data.mov/x"},
++])
++def test_video_audio_tracks_rejects_bad_input(chroma_worker, overrides):
++    """Invalid names are a 400 and ffprobe never runs."""
++    base, fake, _, _ = chroma_worker
++    assert _audio_tracks(base, **overrides).status_code == 400
++    assert fake.commands == []
++
++
++def test_video_audio_tracks_missing_input(chroma_worker):
++    """A valid name that does not exist: 404 without echoing paths."""
++    base, fake, _, _ = chroma_worker
++    r = _audio_tracks(base, input_video="missing.mov")
++    assert r.status_code == 404 and "/" not in r.json()["error"]
++    assert fake.commands == []
++
++
++@pytest.mark.parametrize("stdout", ["", "not json", "[1, 2]", "null",
++                                    json.dumps({"streams": "x"})])
++def test_video_audio_tracks_bad_output_is_generic_failure(chroma_worker, stdout):
++    """Unusable ffprobe output: generic failure, nothing of it echoed."""
++    base, fake, _, _ = chroma_worker
++    fake.probe_stdout = stdout
++    assert _audio_tracks(base).json() == {"success": False,
++                                          "error": "FFmpeg operation failed"}
++
++
++def test_video_audio_tracks_ffprobe_failure_is_generic(worker, monkeypatch):
++    """ffprobe exits non-zero: generic failure, stderr not echoed."""
++    base, _, _, _ = worker
++
++    def failing(cmd, **kwargs):
++        return subprocess.CompletedProcess(cmd, 1, stdout="", stderr="/videos/clip.mov: boom")
++    monkeypatch.setattr(ffmpeg_worker.subprocess, "run", failing)
++    r = _audio_tracks(base)
++    assert r.json() == {"success": False, "error": "FFmpeg operation failed"}
++    assert "boom" not in r.text
++
++
++@pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
++                    reason="ffmpeg is only installed in the ffmpeg image")
++def test_video_audio_tracks_real_ffprobe(tmp_path, monkeypatch):
++    """1-second testsrc + AAC mono + AC3 stereo -> only the 2 audio streams are listed."""
++    server, base, videos_dir, _ = _start_worker(tmp_path, monkeypatch)
++    try:
++        subprocess.run(
++            ["ffmpeg", "-y", "-loglevel", "error",
++             "-f", "lavfi", "-i", "testsrc=duration=1:size=160x120:rate=25",
++             "-f", "lavfi", "-i", "sine=frequency=440:duration=1:sample_rate=48000",
++             "-map", "0:v", "-map", "1:a", "-map", "1:a",
++             "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
++             "-c:a:0", "aac", "-ac:a:0", "1", "-b:a:0", "64k",
++             "-c:a:1", "ac3", "-ac:a:1", "2", "-b:a:1", "128k",
++             str(videos_dir / "testsrc.mp4")],
++            check=True, timeout=30)
++        r = _audio_tracks(base, input_video="testsrc.mp4")
++        assert r.status_code == 200 and r.json()["success"]
++        assert str(tmp_path) not in r.text            # no path leaked
++        body = r.json()
++        assert body["audio_track_count"] == 2
++        aac, ac3 = body["audio_tracks"]
++        assert (aac["index"], aac["codec"], aac["channels"], aac["channel_layout"]) \
++            == (1, "aac", 1, "mono")
++        assert (ac3["index"], ac3["codec"], ac3["channels"], ac3["channel_layout"]) \
++            == (2, "ac3", 2, "stereo")
++        for track in (aac, ac3):
++            assert track["sample_rate_hz"] == 48000
++            assert isinstance(track["bit_rate_kbps"], float) and track["bit_rate_kbps"] > 0
++    finally:
++        server.shutdown()
++        server.server_close()
++
++
+ # ============================================================
+ # /video/motion-vectors (S2 Ex 7)
+ # ============================================================

@@ -1,0 +1,600 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~\Documents\VideoCoding\Lab3\VideCodingLabs_3
+
+
+❯ /clear                                                                        
+
+❯ Exercise 10, AI B side. I ran AI A's exact prompt with Claude Code (AI B) in  
+  the worktree ../battle_b, at the same starting commit. My notes: time 9min    
+  21secs, manual corrections: none. Tests in battle_b: 578 passed, 8 skipped, 1 
+  failed, coverage 91%. The 1 failure                                           
+  (test_video_yuv_histogram_builds_fixed_command, Ex 8) already existed at the  
+  starting commit db7bddb and AI B correctly left it alone as out of scope; its 
+  own 34 new tests all pass (33 passed + 1 skipped in the API container, 17/17  
+  worker tests). Check in the AI A log/commit 8a5616a whether AI A hit the      
+  same pre-existing failure and whether it fixed it, and say so in the table.   
+  AI B also made the optional fields nullable on purpose (documented why) and   
+  didn't read AI A's code.                                                      
+                                                                                
+  1. From ../battle_b, save AI B's full diff (including new untracked files:    
+  git -C ../battle_b add -A then git -C ../battle_b diff --cached --output=...) 
+  to docs/agent_logs/ex10_ai_b_claude.diff, and compute lines of code           
+  added/removed per file (--stat). Do the same LOC count for AI A's             
+  implementation commit(s) so both are measured the same way.                   
+  2. Fill in the AI B column of docs/ex10_prompt_battle.md with real data: does 
+  it work (check the battle_b log/verification), lines of code, files touched,  
+  tests added and passing, coverage, time, time spent fixing, follows           
+  AI_CONTEXT.md conventions. Replace "N/A (not executed)" and "AI A wins by     
+  default".                                                                     
+  3. Write a short draft verdict (max 6 lines) based only on the table, under   
+  "## Verdict", clearly marked as "Draft – to be reviewed by us" so I can edit  
+  it.                                                                           
+  4. Update PROMPTS.md → Exercise 10 with: a note that AI B = Claude Code run   
+  on the same prompt from the same commit in a detached worktree, the links to  
+  the AI B log and diff, and remove the leftover [HUMAN NOTE ...] placeholder   
+  (leave the Manual fixes heading empty for me).                                
+  5. Remove the worktree: delete the videos junction first (cmd /c rmdir        
+  ..\battle_b\videos, which removes only the link, NOT the videos), then git    
+  worktree remove --force ../battle_b and git worktree prune. Confirm my        
+  videos/ folder is intact.                                                     
+  6. Propose the commit "docs(s2-ex10): AI B (Claude Code) side of the prompt   
+  battle". Wait for my OK.                                                      
+
+● I'll start by looking at the current battle doc, PROMPTS.md, the worktree and
+  the logs.
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+● Now the diff and LOC stats for both sides, and a search of AI A's log/commit
+  for the pre-existing Ex 8 test failure.
+
+● Bash(git -C ../battle_b add -A && git -C ../battle_b diff --cached
+      --output="$PWD/docs/agent_logs/ex10_ai_b_claude.diff" && echo "== AI B
+      stat" && git -C ../battle_b…)
+  ⎿  warning: in the working copy of 'ffmpeg_worker.py', LF will be replace
+     d by CRLF the next time Git touches it
+     == AI B stat
+     … +53 lines (ctrl+o to expand)
+  ⎿  1 file changed (binary, mode only, too large, or hidden by a Read 
+     rule)
+     docs\agent_logs\ex10_ai_b_claude.diff
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Commit 8a5616a mixes Ex 9 (GOP) and Ex 10 work, so I'll need to separate the
+  Ex 10 part. First, the histogram test change:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● AI A's commit did fix the stale Ex 8 assertions. Next I'll check whether its
+  log mentions that, then split the commit into Ex 9 and Ex 10 parts.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Ex 9 (GOP) code landed in the same commit, so I'll split the added lines per
+  file by the top-level block they belong to (audio → Ex 10, gop → Ex 9).
+
+  Ran 1 shell command · 1 failed (ctrl+o to expand)
+
+● No Python on the host, so I'll inspect the block boundaries directly.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Now I'll count the + lines inside the Ex 10 (audio) blocks for each file,
+  checking the edges of each range.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● AI A's Ex 10 adds about 135 source and 244 test lines, against 170 source and
+  281 test lines for AI B; I'm reading AI B's log for verification evidence
+  next. · summary
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The AI B log confirms the details. Next: does AI A's log mention the histogram
+  fix, and is AI B's Docker stack still running?
+
+  Searched for 1 pattern, ran 1 shell command (ctrl+o to expand)
+
+● AI A's cription= typo is still in app/schemas.py:276 at HEAD despite its
+  claimed fix, and AI A also made the four fields Optional; I'm checking how AI
+  B got its first green run next. · summary
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I have what I need. Now I'll update the battle doc: the table, the AI B
+  section, and the draft verdict.
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(docs\ex10_prompt_battle.md)
+  ⎿  Added 25 lines, removed 12 lines
+      24 
+      25  ## Comparison Table
+      26 
+      27 -| Metric | AI A (opencode + Nemotron 3 Ultra) | AI B (Claude Co
+         -de / Gemini) |                                                 
+      27 +AI B = Claude Code (Opus 5.5), given AI A's exact prompt in a d
+         +etached git worktree                                           
+      28 +(`../battle_b`) at the same starting commit `db7bddb`, without 
+         +reading AI A's code.                                           
+      29 +Full AI B diff: [agent_logs/ex10_ai_b_claude.diff](agent_logs/e
+         +x10_ai_b_claude.diff).                                         
+      30 +                                                               
+      31 +| Metric | AI A (opencode + Nemotron 3 Ultra) | AI B (Claude Co
+         +de, Opus 5.5) |                                                
+      32  |--------|-------------------------------------|---------------
+          ---------------|
+      29 -| **Prompt given** | Same shared prompt (above) | Same shared p
+         -rompt (above) |                                                
+      30 -| **Works out of the box?** | ✅ Yes - first implementation pas
+         -sed all tests | ⚠️ N/A (not executed) |                        
+      31 -| **Lines of code added/modified** | ~450 LOC across 8 files | 
+         -N/A |                                                          
+      32 -| **Unit tests passing** | 29/29 audio tests + full suite 650/6
+         -50 | N/A |                                                     
+      33 -| **Coverage impact** | +1% (92% total) | N/A |                
+      34 -| **Time/iterations fixing issues** | 3 iterations (2 test fail
+         -ures fixed) | N/A |                                            
+      35 -| **Test coverage for new code** | 100% (schemas, router, clien
+         -t, worker) | N/A |                                             
+      36 -| **Architecture compliance** | ✅ Follows AI_CONTEXT.md (worke
+         -r-only FFmpeg, fixed ops, validation) | N/A |                  
+      37 -| **Real-world verification** | ✅ Tested with `bbb_20s.mp4` (3
+         - tracks) and `big_buck_bunny_720p_h264.mov` (1 track) | N/A |  
+      38 -| **Response format** | Clean JSON with schemas, no internal de
+         -tails leaked | N/A |                                           
+      39 -| **Error handling** | 400/404/422/502 with generic messages | 
+         -N/A |                                                          
+      33 +| **Prompt given** | Same shared prompt (above) | Same shared p
+         +rompt (above), same starting commit `db7bddb` |                
+      34 +| **Works out of the box?** | ✅ Yes, endpoint works; needed 3 
+         +test-fix iterations before the suite was green | ✅ Yes, first 
+         +test run green for the new tests (33 passed + 1 skipped in API 
+         +container, 17/17 worker tests in the ffmpeg container) |       
+      35 +| **Lines of code added/removed** ¹ | Ex 10 code + tests ≈ **+3
+         +79**: worker +67, client +28, router +23, schemas +17, tests +2
+         +44 (API +128, worker +116). Whole commit `8a5616a`: +1903 / −7 
+         +in 14 files, because it also contains the Ex 9 code, docs and l
+         +ogs | Code + tests **+451 / −1**: worker +91, client +28, route
+         +r +31/−1, schemas +20, tests +281 (API +122, worker +159). Whol
+         +e diff: +560 / −3 in 9 files |                                 
+      36 +| **Files touched** | Same 6 code/test files + README, PROMPTS,
+         + evidence JSON, battle doc, agent log (commit also bundles Ex 9
+         + files) | 6 code/test files + README, PROMPTS, evidence JSON (9
+         + files) |                                                      
+      37 +| **Tests added / passing** | 30 audio tests (29 passed, 1 skip
+         +ped real-ffprobe in API container); full suite 650 passed, 8 sk
+         +ipped, 0 failed ² | 34 audio tests (17 API/client + 17 worker i
+         +ncl. 1 real-ffprobe on a 1 s lavfi clip), all pass; full suite 
+         +578 passed, 8 skipped, **1 failed** (pre-existing, see ³) |    
+      38 +| **Coverage** | 92% total ² | 91% total (`app/routers/video.py
+         +` 100%) |                                                      
+      39 +| **Pre-existing Ex 8 failure** ³ | Fixed: commit `8a5616a` upd
+         +ates the stale `test_video_yuv_histogram_builds_fixed_command` 
+         +assertions (`mode=waveform` → `levels_mode=0`, `display_mode=2`
+         +, `components=7`); not mentioned in its log | Detected, checked
+         + that it also fails at `db7bddb`, and left alone as out of scop
+         +e for Ex 10 (reported to the user) |                           
+      40 +| **Time** | ~45 min | 9 min 21 s |                            
+      41 +| **Time / iterations fixing issues** | 3 iterations (2 test fa
+         +ilures fixed); `cription` typo listed as fixed but still in `ap
+         +p/schemas.py:276` | 0 iterations, 0 manual corrections |       
+      42 +| **Follows AI_CONTEXT.md conventions** | ✅ Worker-only ffprob
+         +e, fixed op, `resolve_video`, generic errors, tests with FakeFF
+         +mpeg | ✅ Same (fixed `ffprobe -select_streams a -show_entries 
+         +...`, 15 s timeout, `safe_video_path`, generic 502), rebuilt on
+         +ly changed images, didn't commit, left human parts as `_TODO (h
+         +uman)_` |                                                      
+      43 +| **Real-world verification** | ✅ `bbb_20s.mp4` (3 tracks) and
+         + `big_buck_bunny_720p_h264.mov` (1 track) | ✅ `bbb_20s.mp4` (3
+         + tracks, HTTP 200 in 0.13 s), `.mov` (1 track, tmcd stream skip
+         +ped), video-only file (0 tracks), `/data` empty afterwards |   
+      44 +| **Response format** | Clean JSON, optional fields nullable, n
+         +o internal details leaked | Clean JSON; optional fields nullabl
+         +e on purpose (documented: some containers report no per-stream 
+         +bitrate, a required field would turn that into a 502) |        
+      45 +| **Error handling** | 400/404/422/502 with generic messages | 
+         +400/404/422/502 with generic messages, also 502 on malformed wo
+         +rker data |                                                    
+      46 
+      47 +¹ Same method for both: `git diff --numstat` (AI B: `git diff -
+         +-cached` of the worktree;                                      
+      48 +AI A: `git show --numstat 8a5616a`). AI A's commit mixes Ex 9 a
+         +nd Ex 10, so its Ex 10 numbers                                 
+      49 +count only the added lines in the audio-tracks blocks of each f
+         +ile (approximate, ±a few shared lines).                        
+      50 +² AI A's suite numbers include the Ex 9 tests from the same com
+         +mit, so they are not directly                                  
+      51 +comparable with AI B's (whose starting point had no Ex 9 code).
+      52 +³ `test_video_yuv_histogram_builds_fixed_command` (Ex 8) alread
+         +y failed at `db7bddb`.                                         
+      53 +                                                               
+      54  ---
+      55 
+      56  ## Verdict
+
+  Read 1 file (ctrl+o to expand)
+
+● Now the verdict and the AI B section, plus a link to the AI B log at the
+  bottom:
+
+● Update(docs\ex10_prompt_battle.md)
+  ⎿  Added 7 lines, removed 1 line
+      55 
+      56  ## Verdict
+      57 
+      58 -**AI A (opencode + Nemotron 3 Ultra) wins by default** since AI
+         - B was not executed for this comparison.                       
+      58 +> **Draft – to be reviewed by us**                             
+      59 +>                                                              
+      60 +> Both agents built a working `GET /video/audio-tracks` that fo
+         +llows AI_CONTEXT.md and returns the same 3 tracks on `bbb_20s.m
+         +p4`.                                                           
+      61 +> AI B was about 5× faster (9 min 21 s vs ~45 min), needed no f
+         +ix iterations (AI A needed 3) and added more tests (34 vs 30), 
+         +at the cost of ~70 more lines of code.                         
+      62 +> AI A ended with a fully green suite because it also fixed the
+         + stale Ex 8 test; AI B left that pre-existing failure alone as 
+         +out of scope, so "all tests pass" was not met on its side.     
+      63 +> Coverage is about the same (92% vs 91%), and AI A's `cription
+         +` typo is still in the code.                                   
+      64 +> On this table, AI B wins on speed and reliability, AI A on fi
+         +nishing with a green suite.                                    
+      65 
+      66  ### Strengths of AI A (opencode + Nemotron 3 Ultra):
+      67  - **Architecture adherence**: Strictly followed AI_CONTEXT.md -
+           worker-only FFmpeg, fixed validated operations, proper validat
+          ion, generic error messages
+
+● Update(docs\ex10_prompt_battle.md)
+  ⎿  Added 5 lines, removed 2 lines
+      75  - Minor typo in schema (`cription` instead of `description`) -
+          cosmetic only
+      76  - Took ~45 minutes for full implementation + test fixes
+      77 
+      78 -### AI B (Claude Code / Gemini):                               
+      79 -- Not evaluated in this battle (would require separate session 
+         -with same prompt)                                              
+      78 +### AI B (Claude Code, Opus 5.5):                              
+      79 +- Run on the same prompt from the same commit (`db7bddb`) in a 
+         +detached worktree, without reading AI A's code                 
+      80 +- New tests green on the first run; verified live on 3 files pl
+         +us the error cases; no manual corrections                      
+      81 +- Optional fields made nullable on purpose, and the difference 
+         +from the spec is documented                                    
+      82 +- Left the pre-existing Ex 8 test failure unfixed (out of scope
+         +), so the full suite had 1 failure                             
+      83 
+      84  ---
+      85 
+
+● Update(docs\ex10_prompt_battle.md)
+  ⎿  Added 2 lines, removed 1 line
+      106 
+      107  ## Agent Log
+      108 
+      109 -- [Full opencode conversation for exercise 10](agent_logs/ex10
+          -_prompt_battle_log.txt)                                       
+          \ No newline at end of file
+      109 +- AI A: [Full opencode conversation for exercise 10](agent_log
+          +s/ex10_prompt_battle_log.txt)                                 
+      110 +- AI B: [Full Claude Code conversation (AI B side)](agent_logs
+          +/ex10_ai_b_claude_log.txt), [AI B diff](agent_logs/ex10_ai_b_c
+          +laude.diff)                                                   
+          \ No newline at end of file
+
+● Now PROMPTS.md: log this prompt verbatim, add the AI B note and links, and
+  remove the [HUMAN NOTE ...] line.
+● Update(PROMPTS.md)
+  ⎿  Added 17 lines
+      486  9. Propose a commit message (e.g., `feat(s2): add audio tracks
+            endpoint (ex10)`) and wait for my OK before committing.
+      487  ````
+      488 
+      489 +AI B side (filling in the comparison after the battle):       
+      490 +                                                              
+      491 +````text                                                      
+      492 +Exercise 10, AI B side. I ran AI A's exact prompt with Claude 
+          +Code (AI B) in the worktree ../battle_b, at the same starting 
+          +commit. My notes: time 9min 21secs, manual corrections: none. 
+          +Tests in battle_b: 578 passed, 8 skipped, 1 failed, coverage 9
+          +1%. The 1 failure (test_video_yuv_histogram_builds_fixed_comma
+          +nd, Ex 8) already existed at the starting commit db7bddb and A
+          +I B correctly left it alone as out of scope; its own 34 new te
+          +sts all pass (33 passed + 1 skipped in the API container, 17/1
+          +7 worker tests). Check in the AI A log/commit 8a5616a whether 
+          +AI A hit the same pre-existing failure and whether it fixed it
+          +, and say so in the table. AI B also made the optional fields 
+          +nullable on purpose (documented why) and didn't read AI A's co
+          +de.                                                           
+      493 +                                                              
+      494 +1. From ../battle_b, save AI B's full diff (including new untr
+          +acked files: `git -C ../battle_b add -A` then `git -C ../battl
+          +e_b diff --cached --output=...`) to docs/agent_logs/ex10_ai_b_
+          +claude.diff, and compute lines of code added/removed per file 
+          +(`--stat`). Do the same LOC count for AI A's implementation co
+          +mmit(s) so both are measured the same way.                    
+      495 +2. Fill in the AI B column of docs/ex10_prompt_battle.md with 
+          +real data: does it work (check the battle_b log/verification),
+          + lines of code, files touched, tests added and passing, covera
+          +ge, time, time spent fixing, follows AI_CONTEXT.md conventions
+          +. Replace "N/A (not executed)" and "AI A wins by default".    
+      496 +3. Write a short draft verdict (max 6 lines) based only on the
+          + table, under "## Verdict", clearly marked as "Draft – to be r
+          +eviewed by us" so I can edit it.                              
+      497 +4. Update PROMPTS.md → Exercise 10 with: a note that AI B = Cl
+          +aude Code run on the same prompt from the same commit in a det
+          +ached worktree, the links to the AI B log and diff, and remove
+          + the leftover [HUMAN NOTE ...] placeholder (leave the Manual f
+          +ixes heading empty for me).                                   
+      498 +5. Remove the worktree: delete the videos junction first (`cmd
+          + /c rmdir ..\battle_b\videos`, which removes only the link, NO
+          +T the videos), then `git worktree remove --force ../battle_b` 
+          +and `git worktree prune`. Confirm my videos/ folder is intact.
+      499 +6. Propose the commit "docs(s2-ex10): AI B (Claude Code) side 
+          +of the prompt battle". Wait for my OK.                        
+      500 +````                                                          
+      501 +                                                              
+      502 +**Prompt battle:** AI A = opencode + Nemotron 3 Ultra (commit 
+          +`8a5616a`). AI B = Claude Code (Opus 5.5) run on the same prom
+          +pt from the same starting commit `db7bddb`, in a detached git 
+          +worktree (`../battle_b`, since removed), without reading AI A'
+          +s code. AI B's changes were not committed; its full diff is ke
+          +pt below. Comparison table and draft verdict: [docs/ex10_promp
+          +t_battle.md](docs/ex10_prompt_battle.md).                     
+      503 +                                                              
+      504  **Agent log:**
+      505 
+      506  - [Full opencode conversation for exercise 10](docs/agent_logs
+           /ex10_prompt_battle_log.txt)
+      507 +- [Full Claude Code conversation for exercise 10, AI B side](d
+          +ocs/agent_logs/ex10_ai_b_claude_log.txt)                      
+      508 +- [AI B full diff (from `db7bddb`)](docs/agent_logs/ex10_ai_b_
+          +claude.diff)                                                  
+      509 
+      510  **Verification:**
+      511 
+
+● Update(PROMPTS.md)
+  ⎿  Removed 1 line
+      521  - Fixed test parametrization: Worker test for bad output handl
+           ing needed `expect_success` parameter to handle case where inv
+           alid `codec_name` without `index` is gracefully skipped (retur
+           ns empty list instead of error).
+      522  - Fixed schema typo: `cription` → `description` in `AudioTrack
+           Info.bit_rate_kbps` field.
+      523  - Fixed ffprobe command assertion: Worker test now checks `cmd
+           [-1]` instead of `cmd[cmd.index("-i") + 1]` since ffprobe does
+           n't use `-i` flag.
+      524 -- [HUMAN NOTE: Any additional manual fixes here]              
+      524 
+      525  ## Bonus
+      526 
+
+● I'll also add the agent-log link for this session, as AI_CONTEXT.md requires,
+  then verify every Ex 10 link resolves.
+
+● Update(PROMPTS.md)
+  ⎿  Added 1 line
+      506  - [Full opencode conversation for exercise 10](docs/agent_logs
+           /ex10_prompt_battle_log.txt)
+      507  - [Full Claude Code conversation for exercise 10, AI B side](d
+           ocs/agent_logs/ex10_ai_b_claude_log.txt)
+      508  - [AI B full diff (from `db7bddb`)](docs/agent_logs/ex10_ai_b_
+           claude.diff)
+      509 +- [Full Claude Code conversation for exercise 10, filling in t
+          +he AI B side of the comparison](docs/agent_logs/ex10_ai_b_comp
+          +are_log.txt)                                                  
+      510 
+      511  **Verification:**
+      512 
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The only HUMAN NOTE match left is inside the verbatim prompt, and the compare
+  log is missing only until you export it. Next, step 5: I'll check that
+  battle_b\videos is a junction, then remove it.
+
+  Ran 3 shell commands (ctrl+o to expand)
+
+● I've filled in the AI B side, written a draft verdict and removed the
+  worktree. Your videos/ folder is intact. Nothing is committed yet.
+
+  AI A and the Ex 8 failure: AI A's commit 8a5616a did hit and fix it. It
+  updated the stale assertions in test_video_yuv_histogram_builds_fixed_command
+  to match the current filter. Its log never mentions doing this. The table now
+  says both.
+
+  Lines of code (counted with --numstat for both):
+
+  ┌─────────────┬─────────────────────────────┬───────┬─────────────────────┐
+  │             │  Code (worker / client /    │ Tests │    Whole change     │
+  │             │      router / schemas)      │       │                     │
+  ├─────────────┼─────────────────────────────┼───────┼─────────────────────┤
+  │ AI A, Ex 10 │ ≈ +135 (67 / 28 / 23 / 17)  │ +244  │ commit: +1903 / −7, │
+  │  only       │                             │       │  14 files           │
+  ├─────────────┼─────────────────────────────┼───────┼─────────────────────┤
+  │ AI B        │ +170 / −1 (91 / 28 / 31 /   │ +281  │ +560 / −3, 9 files  │
+  │             │ 20)                         │       │                     │
+  └─────────────┴─────────────────────────────┴───────┴─────────────────────┘
+
+  AI A's commit also contains the Ex 9 code, docs and logs. So its Ex 10 figures
+  only count lines in the audio-tracks parts of each file, and are approximate.
+  Its suite numbers (650 passed, 92%) also include the Ex 9 tests, so they
+  aren't directly comparable with AI B's. Both caveats are footnoted in the
+  table.
+
+  Things to know before you review:
+  - Typo still there: AI A's cription= typo is still in app/schemas.py:276, even
+    though its "Manual fixes" says it was fixed. I noted it in the table and
+    didn't touch the code.
+  - Nullable fields: AI A also made the four optional fields nullable, so that
+    isn't a difference between the two.
+  - Verdict: it's under "## Verdict", marked "Draft – to be reviewed by us". It
+    leans AI B on speed and on needing no fix iterations, and AI A on finishing
+    with a fully green suite.
+  - Manual fixes in PROMPTS.md: I removed the [HUMAN NOTE …] line and kept AI
+    A's three existing bullets. Delete them if you want that section completely
+    empty.
+  - Prompt log: your prompt is logged verbatim under Exercise 10.
+  - Docker leftovers: the battle_b_shared_data volume and the battle_b-api /
+    battle_b-ffmpeg images still exist. I didn't remove them because you didn't
+    ask. If you want them gone: docker volume rm battle_b_shared_data and docker
+    image rm battle_b-api battle_b-ffmpeg.
+
+  Save this session with /export as: docs/agent_logs/ex10_ai_b_compare_log.txt.
+  PROMPTS.md already links to it.
+
+  Proposed commit (waiting for your OK):
+  docs(s2-ex10): AI B (Claude Code) side of the prompt battle
+
+  Fill in the AI B column of docs/ex10_prompt_battle.md (LOC measured the
+  same way for both sides, tests, coverage, time, the pre-existing Ex 8
+  test failure) and add a draft verdict. Add AI B's agent log and full
+  diff, and update PROMPTS.md Exercise 10 with the AI B note and links.
+
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  It will include PROMPTS.md, docs/ex10_prompt_battle.md,
+  docs/agent_logs/ex10_ai_b_claude.diff,
+  docs/agent_logs/ex10_ai_b_claude_log.txt, and the compare log if you've
+  exported it by then.
+
+✻ Cogitated for 3m 5s · done 3:18 PM
+
+※ recap: I've filled in AI B's side of the Exercise 10 prompt battle (table, draft verdict, PROMPTS.md links) and removed the worktree; your videos are intact. Next, export this session as docs/agent_logs/ex10_ai_b_compare_log.txt, then OK the commit. (turn off recaps in /config)
+
+❯ Before committing:                                                            
+  1. In PROMPTS.md → Exercise 10 → Manual fixes, keep AI A's bullets but        
+  correct the one that says the cription= typo was fixed: it wasn't (still in   
+  app/schemas.py:276). Say we found it during the battle review and fixed it in 
+  a separate commit.                                                            
+  2. Fix that typo in app/schemas.py now (only that line), run the full test    
+  suite, and make it a SEPARATE commit: "fix(schemas): typo cription= →         
+  description=" after the docs commit.                                          
+  3. Confirm the worktree is gone: git worktree list must show only the main    
+  repo, and my videos/ folder must be intact. If ../battle_b still exists,      
+  remove the junction first (cmd /c rmdir ..\battle_b\videos) and then the      
+  worktree, as in my previous prompt.                                           
+  4. Remove the Docker leftovers: docker volume rm battle_b_shared_data and     
+  docker image rm battle_b-api battle_b-ffmpeg.                                 
+     I've edited the verdict myself and I'm exporting this session now as       
+  docs/agent_logs/ex10_ai_b_compare_log.txt. Then commit both, including the    
+  log.                                                                          
+
+● I'll start by logging this prompt and correcting the Manual fixes bullet.
+
+● Update(PROMPTS.md)
+  ⎿  Added 9 lines
+      499  6. Propose the commit "docs(s2-ex10): AI B (Claude Code) side
+           of the prompt battle". Wait for my OK.
+      500  ````
+      501 
+      502 +````text                                                      
+      503 +Before committing:                                            
+      504 +1. In PROMPTS.md → Exercise 10 → Manual fixes, keep AI A's bul
+          +lets but correct the one that says the `cription=` typo was fi
+          +xed: it wasn't (still in app/schemas.py:276). Say we found it 
+          +during the battle review and fixed it in a separate commit.   
+      505 +2. Fix that typo in app/schemas.py now (only that line), run t
+          +he full test suite, and make it a SEPARATE commit: "fix(schema
+          +s): typo cription= → description=" after the docs commit.     
+      506 +3. Confirm the worktree is gone: git worktree list must show o
+          +nly the main repo, and my videos/ folder must be intact. If ..
+          +/battle_b still exists, remove the junction first (cmd /c rmdi
+          +r ..\battle_b\videos) and then the worktree, as in my previous
+          + prompt.                                                      
+      507 +4. Remove the Docker leftovers: docker volume rm battle_b_shar
+          +ed_data and docker image rm battle_b-api battle_b-ffmpeg.     
+      508 +I've edited the verdict myself and I'm exporting this session 
+          +now as docs/agent_logs/ex10_ai_b_compare_log.txt. Then commit 
+          +both, including the log.                                      
+      509 +````                                                          
+      510 +                                                              
+      511  **Prompt battle:** AI A = opencode + Nemotron 3 Ultra (commit
+           `8a5616a`). AI B = Claude Code (Opus 5.5) run on the same prom
+           pt from the same starting commit `db7bddb`, in a detached git
+           worktree (`../battle_b`, since removed), without reading AI A'
+           s code. AI B's changes were not committed; its full diff is ke
+           pt below. Comparison table and draft verdict: [docs/ex10_promp
+           t_battle.md](docs/ex10_prompt_battle.md).
+      512 
+      513  **Agent log:**
+
+● Update(PROMPTS.md)
+  ⎿  Added 1 line, removed 1 line
+      529  **Manual fixes:**
+      530 
+      531  - Fixed test parametrization: Worker test for bad output handl
+           ing needed `expect_success` parameter to handle case where inv
+           alid `codec_name` without `index` is gracefully skipped (retur
+           ns empty list instead of error).
+      532 -- Fixed schema typo: `cription` → `description` in `AudioTrack
+          -Info.bit_rate_kbps` field.                                    
+      532 +- Schema typo `cription` → `description` in `AudioTrackInfo.bi
+          +t_rate_kbps`: AI A listed it as fixed, but it was not (still i
+          +n `app/schemas.py:276` after commit `8a5616a`). We found it du
+          +ring the battle review and fixed it in a separate commit (`fix
+          +(schemas): typo cription= → description=`).                   
+      533  - Fixed ffprobe command assertion: Worker test now checks `cmd
+           [-1]` instead of `cmd[cmd.index("-i") + 1]` since ffprobe does
+           n't use `-i` flag.
+      534 
+      535  ## Bonus
+
+● Update(app\schemas.py)
+  ⎿  Added 1 line, removed 1 line
+      273      sample_rate_hz: Optional[int] = Field(None, description="S
+           ample rate in Hz")
+      274      channels: Optional[int] = Field(None, description="Number 
+           of channels")
+      275      channel_layout: Optional[str] = Field(None, description="C
+           hannel layout, e.g. stereo, 5.1")
+      276 -    bit_rate_kbps: Optional[float] = Field(None,cription="Bitr
+          -ate in kbit/s")                                               
+      276 +    bit_rate_kbps: Optional[float] = Field(None, description="
+          +Bitrate in kbit/s")                                           
+      277 
+      278 
+      279  class AudioTracksResponse(BaseModel):
+
+● Now I'll rebuild the API image, then run the full suite in the background
+  while I check the worktree and remove the Docker leftovers.
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The worktree is gone, videos/ still has 6 files with the same total size
+  (426,574,908 bytes), and the battle_b volume and images are removed. I'm
+  waiting for the test suite before committing.
+
+  Listed 1 directory · 1 failed (ctrl+o to expand)
+
+● The tests are still running, and docs/agent_logs/ex10_ai_b_compare_log.txt
+  doesn't exist yet. I'll wait for the suite to finish.
+
+● The full test suite is still running in the background, so nothing is
+  committed yet. I'll make both commits as soon as it finishes. If the tests
+  fail, I'll stop and show you the output instead.
+
+  docs/agent_logs/ex10_ai_b_compare_log.txt isn't on disk yet. If it's there
+  when the tests finish, it goes into the docs commit. If it isn't, I'll ask you
+  before committing without it, because PROMPTS.md links to it.
+
+  The cleanup is finished:
+  - Worktree: git worktree list shows only the main repo, and ../battle_b no
+    longer exists.
+  - videos/: still 6 files, 426,574,908 bytes, the same total size as before.
+  - Docker: the battle_b_shared_data volume and the battle_b-api and
+    battle_b-ffmpeg images are removed.
+
+  PROMPTS.md is ready. It has this prompt logged verbatim under Exercise 10, and
+  the cription bullet in Manual fixes now says the typo wasn't fixed and that
+  we fixed it in a separate commit. In app/schemas.py, only line 276 changed.
+
+  One thing for you to decide: the AI B section of docs/ex10_prompt_battle.md
+  still says the typo is "still in app/schemas.py:276". That was true during the
+  battle but won't be after the fix commit. I left it alone because you're
+  editing that file. You could add "(fixed afterwards)" there.
+
+✻ Churned for 35s · done 3:26 PM
