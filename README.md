@@ -187,10 +187,10 @@ Output: HTTP 200 in 1.6 s, 2.4 MB, h264 1280x720 + aac, 5.00 s. Frames from it (
 
 ### `POST /video/yuv-histogram` (Exercise 8)
 
-Generates a video visualizing the YUV histogram using the `histogram` filter in waveform mode with stacked display (Y, U, V components). Query params: `video` (plain file name from `/video/list`), `start` (seconds, default 0), `duration` (seconds, default 5, max 10).
+Generates a video visualizing the YUV histogram using the `histogram` filter: levels histograms (linear scale) of the Y, U and V components, stacked. Query params: `video` (plain file name from `/video/list`), `start` (seconds, default 0), `duration` (seconds, default 5, max 10).
 
 - **Input**: source video segment
-- **Processing**: scales 2x width for visibility, applies `histogram=display_mode=2:levels_mode=0:components=7` with `format=yuv420p` to show stacked YUV waveforms
+- **Processing**: `scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components=7`. The output is only the histogram, always 256x636 (256 levels wide, 3 stacked components); the 2x scale before it does not change that size.
 - **Output**: MP4 download (h264, yuv420p, playable)
 
 ```powershell
@@ -267,6 +267,6 @@ Response on `bbb_20s.mp4` (full: [docs/ex10_audio_tracks_response.json](docs/ex1
 | 5 | BBB container: 20 s cut + AAC mono / MP3 stereo / AC3 tracks in one MP4, [ffprobe output](docs/ex05_ffprobe_output.txt) | `POST /video/bbb-container` | ✅ Done |
 | 6 | Track counter: list all streams with index, type, codec, [response](docs/ex06_tracks_response.json) | `GET /video/tracks` | ✅ Done |
 | 7 | Macroblocks & motion vectors: codecview (mv + 16x16 macroblock grid, exported MVs), [frames](#post-video-motion-vectors-exercise-7) | `POST /video/motion-vectors` | ✅ Done |
-| 8 | YUV histogram: histogram filter (waveform stacked), [screenshot](docs/screenshots/ex08_yuv_histogram.png) | `POST /video/yuv-histogram` | ✅ Done |
+| 8 | YUV histogram: histogram filter (Y/U/V levels, stacked), [screenshot](docs/screenshots/ex08_yuv_histogram.png) | `POST /video/yuv-histogram` | ✅ Done |
 | 9 | GOP explorer: ffprobe frame analysis + libx264 GOP comparison, [data](docs/ex09_gop_comparison.json) [analysis](docs/ex09_gop_comparison.md) | `GET /video/gop`, `POST /video/gop-compare` | ✅ Done |
 | 10 | Audio tracks: list audio streams with codec, sample rate, channels, layout, bitrate, [response](docs/ex10_audio_tracks_response.json) | `GET /video/audio-tracks` | ✅ Done |

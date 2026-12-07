@@ -323,7 +323,7 @@ codecview=mv=pf+bf+bb:qp=1
 ```
 This shows:
 - Motion vectors: `pf` (P-frame forward), `bf` (B-frame forward), `bb` (B-frame backward)
-- Quantization parameters: `qp=1` (shows QP values per macroblock, providing macroblock visualization)
+- Quantization parameters: `qp=1` (shows QP values per macroblock, providing macroblock visualization) — **wrong:** this command drew nothing (no `-flags2 +export_mvs`, and `qp=1` is a no-op in ffmpeg 5.1); see Manual fixes
 
 **Agent log:**
 
@@ -336,7 +336,7 @@ This shows:
 - Live in compose (5s clip of `bbb_20s.mp4`):
   - `POST /video/motion-vectors?video=bbb_20s.mp4&start=0&duration=5` → HTTP 200 in **~8 s**
   - Output: 1.43 MB MP4, 5.00s duration, h264 2560x1440 (2x scale), aac audio
-  - Verified with ffprobe: valid playable MP4 with motion vectors and QP visualization
+  - Verified with ffprobe: valid playable MP4 with motion vectors and QP visualization — **wrong:** ffprobe only showed a valid MP4; the frames had no vectors or QP overlay (see Manual fixes)
 - Live in compose (5s clip of `big_buck_bunny_720p_h264.mov`):
   - `POST /video/motion-vectors?video=big_buck_bunny_720p_h264.mov&start=0&duration=5` → HTTP 200 in **~8 s**
   - Output: 1.74 MB MP4, 5.00s duration, h264 2560x1440 (2x scale), aac audio
@@ -434,8 +434,8 @@ scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components
 - Worker tests with **real ffmpeg** in a throwaway ffmpeg container (lavfi testsrc clip): `test_video_yuv_histogram_real_ffmpeg` → **SKIPPED** (ffmpeg not in API image); can be run in the ffmpeg container separately.
 - Live in compose (5s clip of `bbb_20s.mp4`):
   - `POST /video/yuv-histogram?video=bbb_20s.mp4&start=0&duration=5` → HTTP 200 in **~1 s**
-  - Output: 103 KB MP4, 5.00s duration, h264 256x636 (histogram display, 2x scale width), aac audio
-  - Verified with ffprobe: valid playable MP4 with stacked YUV waveform display
+  - Output: 103 KB MP4, 5.00s duration, h264 256x636 (histogram display: 256 levels wide, 3 × 212 high), aac audio
+  - Verified with ffprobe: valid playable MP4 with stacked Y/U/V levels histograms
 - Screenshot extracted: `docs/screenshots/ex08_yuv_histogram.png` (frame at 2s)
 - Error cases live: `video=nope.mp4` → 404 `Video not found`; `video=../etc/passwd.mp4` → 400 `Invalid video name`; `duration=11` → 422 validation error.
 - Full test suite: `docker compose run --rm api pytest --cov=app --cov=services` → **546 passed, 7 skipped, 91% coverage**
@@ -618,6 +618,22 @@ Yes, fix Ex 7 now, as a separate commit. But the statement asks for macroblocks 
 Run the full test suite, then propose the commits and wait. I'll look at the frames before saying OK.
 ````
 
+````text
+I've looked at the three frames: the motion vectors and the macroblock grid are visible. I've reviewed the manual-fixes drafts and saved the log. OK, make the three commits in that order, including the log.
+````
+
+````text
+push it
+````
+
+````text
+Is the lab ready to hand in?
+````
+
+````text
+fix items 3 and 4, then commit and push
+````
+
 **Agent log:**
 
 - [Full Claude Code conversation for the bonus / hand-in fixes](docs/agent_logs/bonus_handin_fixes_log.txt)
@@ -628,7 +644,3 @@ Run the full test suite, then propose the commits and wait. I'll look at the fra
 - What the workflow does: on every `push` (any branch) and every `pull_request`, on `ubuntu-latest` with a 20-minute timeout, it checks out the code, builds both images with `docker compose build`, runs `docker compose run --rm api pytest --cov=app --cov=services --cov-fail-under=70` (this also starts the ffmpeg worker first, because of `depends_on: service_healthy`) and always ends with `docker compose down -v`. The job fails if any test fails or total coverage drops below 70 %.
 - Why the S2 tests are included: the API image copies the whole `tests/` folder (`Dockerfile`, `COPY tests/ ./tests/`) and the repo has no pytest config that limits the test paths, so `pytest` collects every `tests/test_*.py`, including the S2 files `tests/test_video_worker.py`, `tests/test_video_info.py` and the video tests in `tests/test_endpoints.py`.
 - The video tests do not need Big Buck Bunny: the API tests mock the worker and the worker tests use `FakeFFmpeg`; the real-ffmpeg tests are skipped in the API image. On the runner `./videos` does not exist, and Docker creates the empty folder for the read-only bind mount.
-
-**Manual fixes:**
-
-- _TODO (human): any manual fixes here_
