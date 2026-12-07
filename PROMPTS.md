@@ -232,7 +232,7 @@ Requirements:
 
 **Agent log:**
 
-- [Full opencode conversation for exercise 6](docs/agent_logs/ex06_track_counter_log.md)
+- [Full opencode conversation for exercise 6](docs/agent_logs/ex06_track_counter_log.txt)
 
 **Verification:**
 
@@ -317,7 +317,7 @@ This shows:
 
 **Agent log:**
 
-- [Full opencode conversation for exercise 7](docs/agent_logs/ex07_motion_vectors_log.md)
+- [Full opencode conversation for exercise 7](docs/agent_logs/ex07_motion_vectors_log.txt)
 
 **Verification:**
 
@@ -508,10 +508,31 @@ Requirements:
 
 ## Bonus
 
+**CI: extend to S2 tests.** The GitHub Actions workflow [`.github/workflows/tests.yml`](.github/workflows/tests.yml) (added in P1, commit `7b62847`) already covers the S2 tests, so no change to it was needed.
+
 **Prompt(s):**
+
+````text
+Fix the mechanical items from your hand-in review. Don't write anything that must be human-written.
+
+1. Fix the two broken agent-log links in PROMPTS.md (lines ~235 and ~320: .md → .txt). Then check that EVERY link in PROMPTS.md, README.md and docs/*.md resolves to an existing file, and fix any other broken ones.
+2. Exercise 9: copy the paragraph that is already in PROMPTS.md → Exercise 9, word for word, into docs/ex09_gop_comparison.md in place of the [HUMAN PLACEHOLDER ...] line. Don't change a single word. Also remove the mention of the optional docs/screenshots/ex09_gop_comparison.png from wherever it appears if the file doesn't exist.
+3. Update AI_CONTEXT.md so it describes the project as it is now: add the endpoints from exercises 6–10 (/video/tracks, /video/motion-vectors, /video/yuv-histogram, /video/gop, /video/gop-compare, /video/audio-tracks and any others you find) and their worker operations. Keep it concise and factual, checked against the code.
+4. Bonus section: check .github/workflows/. If a workflow exists that runs the whole pytest suite on push, the S2 tests are already covered: verify that, and fill in PROMPTS.md → Bonus with what the workflow does and the link to the file (that's the "CI: extend to S2 tests" bonus). If there's no workflow, delete the empty Bonus section.
+5. Exercise 10 preparation: read docs/ex10_prompt_battle.md and the Ex 10 section of PROMPTS.md, and tell me (a) the EXACT prompt that AI A got, verbatim, (b) which endpoint it built, and (c) the hash of the last commit BEFORE AI A's implementation, i.e. the starting point AI B must get. Then create a temporary git worktree for AI B at that commit, in detached mode (NO new branch): `git worktree add --detach ../battle_b <hash>`. Also create a junction so it can see the videos without copying them: `cmd /c mklink /J ..\battle_b\videos videos`.
+6. Start Docker if needed, run the full test suite once in this repo, and propose the commit "docs(s2): fix links, ex9 paragraph in report, AI_CONTEXT.md update, bonus". Wait for my OK.
+````
 
 **Agent log:**
 
+- [Full Claude Code conversation for the bonus / hand-in fixes](docs/agent_logs/bonus_handin_fixes_log.txt)
+
 **Verification:**
 
+- What the workflow does: on every `push` (any branch) and every `pull_request`, on `ubuntu-latest` with a 20-minute timeout, it checks out the code, builds both images with `docker compose build`, runs `docker compose run --rm api pytest --cov=app --cov=services --cov-fail-under=70` (this also starts the ffmpeg worker first, because of `depends_on: service_healthy`) and always ends with `docker compose down -v`. The job fails if any test fails or total coverage drops below 70 %.
+- Why the S2 tests are included: the API image copies the whole `tests/` folder (`Dockerfile`, `COPY tests/ ./tests/`) and the repo has no pytest config that limits the test paths, so `pytest` collects every `tests/test_*.py`, including the S2 files `tests/test_video_worker.py`, `tests/test_video_info.py` and the video tests in `tests/test_endpoints.py`.
+- The video tests do not need Big Buck Bunny: the API tests mock the worker and the worker tests use `FakeFFmpeg`; the real-ffmpeg tests are skipped in the API image. On the runner `./videos` does not exist, and Docker creates the empty folder for the read-only bind mount.
+
 **Manual fixes:**
+
+- _TODO (human): any manual fixes here_

@@ -84,4 +84,4 @@ Requirements:
 
 ## Agent Log
 
-- [Full opencode conversation for exercise 10](docs/agent_logs/ex10_prompt_battle_log.txt)
+- [Full opencode conversation for exercise 10](agent_logs/ex10_prompt_battle_log.txt)

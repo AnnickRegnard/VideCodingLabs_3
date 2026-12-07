@@ -1,0 +1,649 @@
+ ▐▛███▛█   Claude Code v2.1.337
+▝▜██████▀  Opus 5.5 · Claude Pro
+ ▝▝   ▝▝   ~\Documents\VideoCoding\Lab3\VideCodingLabs_3
+
+
+❯ /clear                                                                        
+
+❯ Fix the mechanical items from your hand-in review. Don't write anything that  
+  must be human-written.                                                        
+                                                                                
+  1. Fix the two broken agent-log links in PROMPTS.md (lines ~235 and ~320: .md 
+  → .txt). Then check that EVERY link in PROMPTS.md, README.md and docs/*.md    
+  resolves to an existing file, and fix any other broken ones.                  
+  2. Exercise 9: copy the paragraph that is already in PROMPTS.md → Exercise 9, 
+  word for word, into docs/ex09_gop_comparison.md in place of the [HUMAN        
+  PLACEHOLDER ...] line. Don't change a single word. Also remove the mention of 
+  the optional docs/screenshots/ex09_gop_comparison.png from wherever it        
+  appears if the file doesn't exist.                                            
+  3. Update AI_CONTEXT.md so it describes the project as it is now: add the     
+  endpoints from exercises 6–10 (/video/tracks, /video/motion-vectors,          
+  /video/yuv-histogram, /video/gop, /video/gop-compare, /video/audio-tracks and 
+  any others you find) and their worker operations. Keep it concise and         
+  factual, checked against the code.                                            
+  4. Bonus section: check .github/workflows/. If a workflow exists that runs    
+  the whole pytest suite on push, the S2 tests are already covered: verify      
+  that, and fill in PROMPTS.md → Bonus with what the workflow does and the link 
+  to the file (that's the "CI: extend to S2 tests" bonus). If there's no        
+  workflow, delete the empty Bonus section.                                     
+  5. Exercise 10 preparation: read docs/ex10_prompt_battle.md and the Ex 10     
+  section of PROMPTS.md, and tell me (a) the EXACT prompt that AI A got,        
+  verbatim, (b) which endpoint it built, and (c) the hash of the last commit    
+  BEFORE AI A's implementation, i.e. the starting point AI B must get. Then     
+  create a temporary git worktree for AI B at that commit, in detached mode (NO 
+  new branch): git worktree add --detach ../battle_b <hash>. Also create a      
+  junction so it can see the videos without copying them: cmd /c mklink /J      
+  ..\battle_b\videos videos.                                                    
+  6. Start Docker if needed, run the full test suite once in this repo, and     
+  propose the commit "docs(s2): fix links, ex9 paragraph in report,             
+  AI_CONTEXT.md update, bonus". Wait for my OK.                                 
+
+● I'll start by looking at the files involved.
+
+  Read 3 files, ran 3 shell commands (ctrl+o to expand)
+
+● Stop Task
+  ⎿  cat > "$TEMP/claude/s/865708815203/scratchpad/links.py" 2>/dev/null ||
+     true; python - <<'EOF'
+     import re, os, glob, urllib.parse… · stopped
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Checking links now (Python isn't on the host, so I'm using PowerShell). The
+  only mention of ex09_gop_comparison.png is inside the verbatim Ex 9 prompt.
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Four real broken links (the AI_CONTEXT one is a template pattern). Fixing them
+  plus the Ex 9 paragraph:
+
+● Bash(sed -i 's#(docs/agent_logs/ex06_track_counter_log\.md)#(docs/agent_logs/e
+      x06_track_counter_log.txt)#;
+      s#(docs/agent_logs/ex07_motion_vectors_log\.md)#(docs/agen…)
+  ⎿  warning: in the working copy of 'PROMPTS.md', LF will be replaced by C
+     RLF the next time Git touches it
+     warning: in the working copy of 'docs/ex09_gop_comparison.md', LF will
+     … +7 lines (ctrl+o to expand)
+  ⎿  Updated PROMPTS.md +2 -2
+      232 
+      233  **Agent log:**
+      234 
+      235 -- [Full opencode conversation for exercise 6](docs/agent_logs/
+          -ex06_track_counter_log.md)                                    
+      235 +- [Full opencode conversation for exercise 6](docs/agent_logs/
+          +ex06_track_counter_log.txt)                                   
+      236 
+      237  **Verification:**
+      238 
+     ...
+      317 
+      318  **Agent log:**
+      319 
+      320 -- [Full opencode conversation for exercise 7](docs/agent_logs/
+          -ex07_motion_vectors_log.md)                                   
+      320 +- [Full opencode conversation for exercise 7](docs/agent_logs/
+          +ex07_motion_vectors_log.txt)                                  
+      321 
+      322  **Verification:**
+      323 
+  ⎿  Updated docs\ex09_gop_comparison.md +1 -1
+      3  Comparison of 3-second segment of `bbb_20s.mp4` encoded with dif
+         ferent GOP parameters.
+      4 
+      5  ## Raw Data
+      6 -See [docs/ex09_gop_comparison.json](docs/ex09_gop_comparison.jso
+        -n) for the full JSON response.                                  
+      6 +See [docs/ex09_gop_comparison.json](ex09_gop_comparison.json) fo
+        +r the full JSON response.                                       
+      7 
+      8  ## Summary Table
+      9 
+  ⎿  Updated docs\ex10_prompt_battle.md +1 -1
+      84 
+      85  ## Agent Log
+      86 
+      87 -- [Full opencode conversation for exercise 10](docs/agent_logs/
+         -ex10_prompt_battle_log.txt)                                    
+      87 +- [Full opencode conversation for exercise 10](agent_logs/ex10_
+         +prompt_battle_log.txt)                                         
+
+● Now the Ex 9 paragraph, copied byte-for-byte from PROMPTS.md line 464 with a
+  script (so no retyping):
+
+● Bash(para=$(sed -n '464p' PROMPTS.md | tr -d '\r') && echo "$para" | head -c
+      80; echo; grep -n "HUMAN PLACEHOLDER" docs/ex09_gop_comparison.md && awk
+      -v p="$para" '{…)
+  ⎿  In the three tested configurations on the 3-second Big Buck Bunny clip
+     , a clear
+     30:## [HUMAN PLACEHOLDER: Write your own 1-paragraph explanation here
+     … +13 lines (ctrl+o to expand)
+  ⎿  Updated docs\ex09_gop_comparison.md +1 -1
+      27 
+      28  3. **Best compression**: g=30, bf=2 gives the smallest file (35
+          7 KB, -23.4% vs baseline), with only 4 I-frames in 72 frames.
+      29 
+      30 -## [HUMAN PLACEHOLDER: Write your own 1-paragraph explanation h
+         -ere without AI]                                                
+      30 +In the three tested configurations on the 3-second Big Buck Bun
+         +ny clip, a clear size hierarchy between frame types is evident:
+         + I-frames are the largest as they contain complete intra-coded 
+         +images, P-frames are notably smaller due to forward temporal pr
+         +ediction, and B-frames are the smallest because of bidirectiona
+         +l prediction. Activating B-frames (g=12, bf=2) decreases the ov
+         +erall file size by 11.2% (from 466,187 bytes to 413,813 bytes) 
+         +in comparison to bf=0, since numerous P-frames are substituted 
+         +with smaller B-frames. Increasing the maximum GOP length from g
+         +=12 to g=30 (bf=2) further reduces the file size by 23.4% overa
+         +ll (to 356,875 bytes), as it results in fewer heavy I-frames be
+         +ing added and the encoder primarily depends on inter-frame pred
+         +iction throughout the sequence.                                
+
+● The paragraph sits under the Observations list with no heading now, so I'll
+  add the same label PROMPTS.md uses:
+
+● Bash(sed -i 's/^In the three tested configurations on the 3-second/##
+      Paragraph without AI\n\n&/' docs/ex09_gop_comparison.md && tail -4
+      docs/ex09_gop_comparison.md…)
+  ⎿  ## Paragraph without AI
+
+     In the three tested configurations on the 3-second Big Buck Bunny clip
+     … +36 lines (ctrl+o to expand)
+  ⎿  Updated docs\ex09_gop_comparison.md +2
+      27 
+      28  3. **Best compression**: g=30, bf=2 gives the smallest file (35
+          7 KB, -23.4% vs baseline), with only 4 I-frames in 72 frames.
+      29 
+      30 +## Paragraph without AI                                        
+      31 +                                                               
+      32  In the three tested configurations on the 3-second Big Buck Bun
+          ny clip, a clear size hierarchy between frame types is evident:
+           I-frames are the largest as they contain complete intra-coded
+          images, P-frames are notably smaller due to forward temporal pr
+          ediction, and B-frames are the smallest because of bidirectiona
+          l prediction. Activating B-frames (g=12, bf=2) decreases the ov
+          erall file size by 11.2% (from 466,187 bytes to 413,813 bytes)
+          in comparison to bf=0, since numerous P-frames are substituted
+          with smaller B-frames. Increasing the maximum GOP length from g
+          =12 to g=30 (bf=2) further reduces the file size by 23.4% overa
+          ll (to 356,875 bytes), as it results in fewer heavy I-frames be
+          ing added and the encoder primarily depends on inter-frame pred
+          iction throughout the sequence.
+
+● Now reading the new worker operations and routes so the AI_CONTEXT update is
+  checked against the code:
+
+  Ran 4 shell commands (ctrl+o to expand)
+
+● Now updating AI_CONTEXT.md (sections 1, 3, 5) with what the code shows:
+
+  Searched for 1 pattern, read 1 file, listed 1 directory (ctrl+o to expand)
+
+● Now the edits:
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 4 lines, removed 1 line
+      12  - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-
+          to-yuv`,
+      13    `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encod
+          e`, `POST /battle`,
+      14    `GET /version`, `GET /video/list`, `POST /video/resolution`,
+          `POST /video/chroma`,
+      15 -  `POST /video/chroma/compare`, `GET /video/info`, `POST /video
+         -/bbb-container`.                                               
+      15 +  `POST /video/chroma/compare`, `GET /video/info`, `POST /video
+         +/bbb-container`,                                               
+      16 +  `GET /video/tracks`, `POST /video/motion-vectors`, `POST /vid
+         +eo/yuv-histogram`,                                             
+      17 +  `GET /video/gop`, `POST /video/gop-compare`, `GET /video/audi
+         +o-tracks`                                                      
+      18 +  (all video routes are in `app/routers/video.py`).            
+      19  - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`,
+          `errors.py`),
+      20    `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py
+          `, `tests/`.
+      21 
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 6 lines
+      56    - `/video/probe` – `input_video` from `/videos`; fixed `ffpro
+          be -show_format -show_streams`
+      57      JSON, returned as `{"probe": {"format", "streams"}}` withou
+          t `format.filename` (section 5)
+      58    - `/video/bbb-container` – `input_video`, `start`; 20 s cut +
+           3 audio tracks in one `.mp4` (section 5)
+      59 +  - `/video/tracks`, `/video/audio-tracks` – `input_video`; fix
+         +ed ffprobe, no output file (section 5)                         
+      60 +  - `/video/motion-vectors`, `/video/yuv-histogram` – `input_vi
+         +deo`, `start`, `duration` 1..10 s;                             
+      61 +    fixed filter graph, output `.mp4` (section 5)              
+      62 +  - `/video/gop` – `input_video`, `start`, `duration` 1..10 s; 
+         +ffprobe frame types/sizes                                      
+      63 +  - `/video/gop-encode` – `g` 1..300, `bf` 0..16, `start`, `dur
+         +ation` 1..10 s; x264 encode,                                   
+      64 +    output `.mp4`, then ffprobe of the output's frames (section
+         + 5)                                                            
+      65  - Every file name goes through `safe_path()`: plain names only,
+           resolved inside
+      66    `DATA_DIR`, symlink escapes rejected. The output extension is
+           fixed by the operation.
+      67  - Every command gets `-protocol_whitelist file -max_pixels 2500
+          0000`; image
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 19 lines
+      125    (`BBB_AUDIO_TRACKS`), stream-copy mux. Temp files `bbb_<uuid
+           >_*` in `/data`, always
+      126    deleted. Track names go in `handler_name` (ffmpeg 5.1's mp4
+           muxer drops `title`).
+      127    Client HTTP timeout 300 s; the API checks start/audio first
+           via `probe_video`.
+      128 +- Worker `/video/tracks` (S2 Ex 6): `ffprobe -show_streams`; r
+          +eturns `track_count` and                                      
+      129 +  `tracks` (`index`, `type`, `codec`; streams without a codec 
+          +name are skipped).                                            
+      130 +  `GET /video/tracks`.                                        
+      131 +- Worker `/video/motion-vectors` (S2 Ex 7): `scale=iw*2:ih*2,c
+          +odecview=mv=pf+bf+bb:qp=1`                                    
+      132 +  (ffmpeg 5.1's codecview has no `mb_type`); `/video/yuv-histo
+          +gram` (S2 Ex 8):                                              
+      133 +  `scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:lev
+          +els_mode=0:components=7`.                                     
+      134 +  Both: x264 veryfast CRF 23 yuv420p, audio kept, `-fs 200MB`,
+          + ffmpeg timeout 90 s.                                         
+      135 +  `POST /video/motion-vectors` and `POST /video/yuv-histogram`
+          + return the MP4 like Ex 2.                                    
+      136 +- Worker `/video/gop` (S2 Ex 9): `ffprobe -show_entries frame=
+          +pict_type,pkt_size                                            
+      137 +  -read_intervals start%+duration` on the source; returns `tot
+          +al_frames`, I/P/B `counts`,                                   
+      138 +  `gop_pattern_sample` (first 100 types) and `frames`. `GET /v
+          +ideo/gop`.                                                    
+      139 +- Worker `/video/gop-encode` (S2 Ex 9): x264 veryfast CRF 23 w
+          +ith `-g`/`-bf`, then the same                                 
+      140 +  frame probe on the output; adds average I/P/B sizes and `tot
+          +al_size_bytes`.                                               
+      141 +  `POST /video/gop-compare` takes `combinations` (JSON list of
+          + `{g, bf, label?}`, checked in                                
+      142 +  the router), encodes them one after the other and deletes ea
+          +ch output.                                                    
+      143 +- Worker `/video/audio-tracks` (S2 Ex 10): `ffprobe -select_st
+          +reams a`; returns                                             
+      144 +  `audio_track_count` and `audio_tracks` (index, codec, sample
+          + rate, channels, layout,                                      
+      145 +  bitrate). `GET /video/audio-tracks`.                        
+      146 +- Probe-only operations use ffprobe timeout 15 s and client HT
+          +TP timeout 30 s.                                              
+      147 
+      148  ## 6. Testing
+      149 
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Claims check out. One more small factual fix to the videos line, then section
+  5 of the task:
+
+● Update(AI_CONTEXT.md)
+  ⎿  Added 2 lines, removed 2 lines
+      100 
+      101  ## 5. Videos
+      102 
+      103 -- Big Buck Bunny is on the host in `./videos/` (currently     
+      104 -  `big_buck_bunny_720p_h264.mov`). `videos/` and all video ext
+          -ensions are in                                                
+      103 +- Big Buck Bunny is on the host in `./videos/` (`big_buck_bunn
+          +y_720p_h264.mov`, plus                                        
+      104 +  outputs saved there by hand, e.g. `bbb_20s.mp4` from Ex 5, u
+          +sed by Ex 6–10). `videos/` and all video extensions are in    
+      105    `.gitignore` and `.dockerignore`: **never commit or bake a v
+           ideo into an image.**
+      106  - `./videos` is mounted read-only at `/videos` in **both** con
+           tainers
+      107    (env `VIDEOS_DIR=/videos`); outputs go to the shared volume
+           `/data`.
+
+  Searched for 1 pattern, ran 2 shell commands (ctrl+o to expand)
+
+● Confirmed: the image copies all of tests/, there's no pytest config limiting
+  the paths, and the workflow triggers on every push. Filling in the Bonus
+  section:
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(PROMPTS.md)  ⎿  Added 21 lines
+      508 
+      509  ## Bonus
+      510 
+      511 +**CI: extend to S2 tests.** The GitHub Actions workflow [`.git
+          +hub/workflows/tests.yml`](.github/workflows/tests.yml) (added 
+          +in P1, commit `7b62847`) already covers the S2 tests, so no ch
+          +ange to it was needed.                                        
+      512 +                                                              
+      513  **Prompt(s):**
+      514 
+      515 +````text                                                      
+      516 +Fix the mechanical items from your hand-in review. Don't write
+          + anything that must be human-written.                         
+      517 +                                                              
+      518 +1. Fix the two broken agent-log links in PROMPTS.md (lines ~23
+          +5 and ~320: .md → .txt). Then check that EVERY link in PROMPTS
+          +.md, README.md and docs/*.md resolves to an existing file, and
+          + fix any other broken ones.                                   
+      519 +2. Exercise 9: copy the paragraph that is already in PROMPTS.m
+          +d → Exercise 9, word for word, into docs/ex09_gop_comparison.m
+          +d in place of the [HUMAN PLACEHOLDER ...] line. Don't change a
+          + single word. Also remove the mention of the optional docs/scr
+          +eenshots/ex09_gop_comparison.png from wherever it appears if t
+          +he file doesn't exist.                                        
+      520 +3. Update AI_CONTEXT.md so it describes the project as it is n
+          +ow: add the endpoints from exercises 6–10 (/video/tracks, /vid
+          +eo/motion-vectors, /video/yuv-histogram, /video/gop, /video/go
+          +p-compare, /video/audio-tracks and any others you find) and th
+          +eir worker operations. Keep it concise and factual, checked ag
+          +ainst the code.                                               
+      521 +4. Bonus section: check .github/workflows/. If a workflow exis
+          +ts that runs the whole pytest suite on push, the S2 tests are 
+          +already covered: verify that, and fill in PROMPTS.md → Bonus w
+          +ith what the workflow does and the link to the file (that's th
+          +e "CI: extend to S2 tests" bonus). If there's no workflow, del
+          +ete the empty Bonus section.                                  
+      522 +5. Exercise 10 preparation: read docs/ex10_prompt_battle.md an
+          +d the Ex 10 section of PROMPTS.md, and tell me (a) the EXACT p
+          +rompt that AI A got, verbatim, (b) which endpoint it built, an
+          +d (c) the hash of the last commit BEFORE AI A's implementation
+          +, i.e. the starting point AI B must get. Then create a tempora
+          +ry git worktree for AI B at that commit, in detached mode (NO 
+          +new branch): `git worktree add --detach ../battle_b <hash>`. A
+          +lso create a junction so it can see the videos without copying
+          + them: `cmd /c mklink /J ..\battle_b\videos videos`.          
+      523 +6. Start Docker if needed, run the full test suite once in thi
+          +s repo, and propose the commit "docs(s2): fix links, ex9 parag
+          +raph in report, AI_CONTEXT.md update, bonus". Wait for my OK. 
+      524 +````                                                          
+      525 +                                                              
+      526  **Agent log:**
+      527 
+      528 +- [Full Claude Code conversation for the bonus / hand-in fixes
+          +](docs/agent_logs/bonus_handin_fixes_log.txt)                 
+      529 +                                                              
+      530  **Verification:**
+      531 
+      532 +- What the workflow does: on every `push` (any branch) and eve
+          +ry `pull_request`, on `ubuntu-latest` with a 20-minute timeout
+          +, it checks out the code, builds both images with `docker comp
+          +ose build`, runs `docker compose run --rm api pytest --cov=app
+          + --cov=services --cov-fail-under=70` (this also starts the ffm
+          +peg worker first, because of `depends_on: service_healthy`) an
+          +d always ends with `docker compose down -v`. The job fails if 
+          +any test fails or total coverage drops below 70 %.            
+      533 +- Why the S2 tests are included: the API image copies the whol
+          +e `tests/` folder (`Dockerfile`, `COPY tests/ ./tests/`) and t
+          +he repo has no pytest config that limits the test paths, so `p
+          +ytest` collects every `tests/test_*.py`, including the S2 file
+          +s `tests/test_video_worker.py`, `tests/test_video_info.py` and
+          + the video tests in `tests/test_endpoints.py`.                
+      534 +- The video tests do not need Big Buck Bunny: the API tests mo
+          +ck the worker and the worker tests use `FakeFFmpeg`; the real-
+          +ffmpeg tests are skipped in the API image. On the runner `./vi
+          +deos` does not exist, and Docker creates the empty folder for 
+          +the read-only bind mount.                                     
+      535 +                                                              
+      536  **Manual fixes:**
+      537 +                                                              
+      538 +- _TODO (human): any manual fixes here_                       
+
+● Now item 5. AI A's implementation is in commit 8a5616a, which also contains Ex
+  9. The commit before it is db7bddb (Ex 8). Creating the worktree:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● The worktree is clean, and it has no audio-tracks or GOP code. Now Docker and
+  the full test suite:
+
+  Ran 2 shell commands (ctrl+o to expand)
+
+● All tests pass. Re-checking the links one last time:
+
+∷ API Error: Connection lost mid-response. The response above may be 
+  incomplete.
+
+❯ My computer turned off and your last response was cut off ("Connection lost   
+  mid-response"). Don't redo anything blindly. First check the current state:   
+  git status, git log -5, git worktree list, docker compose ps, and which files 
+  from my last prompt already exist or were changed. Tell me exactly which      
+  steps of my last prompt are done and which aren't, then continue from the     
+  first unfinished step. Don't repeat steps that are already done.              
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● The four files were changed but not committed. Checking that each edit was
+  saved completely:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● All the edits are saved. The full test suite also finished before the
+  connection dropped. The only steps left are the final link re-check and the
+  commit proposal:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● Nothing was lost when the connection dropped. All six steps were done except
+  the last part of step 6, which was proposing the commit. Nothing is committed
+  yet.
+
+  Current state
+  - git status: 4 files changed, not committed: AI_CONTEXT.md, PROMPTS.md,
+    docs/ex09_gop_comparison.md, docs/ex10_prompt_battle.md.
+  - git log -5: the last commit is still 8a5616a (ex10).
+  - git worktree list: main at 8a5616a, plus ../battle_b at db7bddb (detached).
+  - docker compose ps: practice1-api and practice1-ffmpeg are both up and
+    healthy.
+
+  Steps
+  1. Links: done.
+     - Fixed the Ex 6 and Ex 7 agent-log links (.md → .txt).
+     - The full check found two more broken links, both inside docs/ and written
+       as if from the repo root. I fixed them: the JSON link in
+       docs/ex09_gop_comparison.md and the agent-log link in
+       docs/ex10_prompt_battle.md.
+     - The re-check I just ran finds only one link that doesn't resolve: the new
+       Bonus agent log docs/agent_logs/bonus_handin_fixes_log.txt. It will work
+       once you save this conversation there with /export.
+  2. Ex 9 paragraph: done.
+     - I copied it by script from PROMPTS.md, and a byte-for-byte comparison
+       shows the two copies are identical.
+     - I added a ## Paragraph without AI heading above it, the same label
+       PROMPTS.md uses.
+     - The only mention of ex09_gop_comparison.png is inside your verbatim Ex 9
+       prompt (PROMPTS.md line 439), so I left it as it is.
+  3. AI_CONTEXT.md: done. I added the 6 new endpoints and their worker
+     operations, including /video/gop-encode, which only the worker has. I
+     checked each one against the code. The file is now 182 lines, over the
+     150-line target from Ex 1.
+  4. Bonus: done.
+     - .github/workflows/tests.yml runs the whole suite on every push and every
+       PR.
+     - S2 tests are included because the image copies all of tests/ and no
+       pytest config narrows what gets collected.
+     - I filled in the section with this prompt, a link to the workflow and that
+       explanation. "Manual fixes" is left as a TODO for you.
+     - I couldn't check actual GitHub run results, because gh isn't installed
+       here.
+  5. Ex 10 preparation: done.
+     - (a) AI A's prompt is identical in docs/ex10_prompt_battle.md and
+       PROMPTS.md → Ex 10. Here it is verbatim:
+  Implement Exercise 10 (Audio tracks endpoint) ONLY. Follow all rules in
+  AI_CONTEXT.md.
+
+  Requirements:
+  1. Create a new endpoint `GET /video/audio-tracks` that takes a `video`
+  filename query parameter (validated against `/videos` just like
+  `/video/info`).
+  2. Add a dedicated, fixed validated operation in `ffmpeg_worker.py` (using
+  `ffprobe` JSON output to extract only audio streams) and the corresponding
+  method in `services/ffmpeg_client.py` (never run `ffprobe` directly in the API
+  container and never create a generic command endpoint).
+  3. Return a clean JSON response (with Pydantic schemas in `app/schemas.py`)
+  containing:
+     - `filename`: the input file name
+     - `audio_track_count`: number of audio tracks (`int`)
+     - `audio_tracks`: list of objects, each with `index` (`int`), `codec`
+  (`str`), `sample_rate_hz` (`int`), `channels` (`int`), `channel_layout`
+  (`str`), `bit_rate_kbps` (`float`).
+  4. Add unit tests for the endpoint (mocking `FFmpegClient`) and worker tests
+  (using tiny 1-2s `lavfi` `testsrc` clips, never the full movie).
+  5. Verify the endpoint for real against the running Docker Compose services
+  using `bbb_20s.mp4` (which must show 3 audio tracks: AAC mono, MP3 stereo, AC3
+  5.1), and save the real JSON response as evidence in
+  `docs/ex10_audio_tracks_response.json`.
+  6. Update `PROMPTS.md` under `## Exercise 10` with this prompt verbatim, the
+  comparison table, verification steps, and a placeholder for Manual fixes. Save
+  the agent log to `docs/agent_logs/ex10_prompt_battle_log.txt`.
+  7. Update the endpoints section and status table in `README.md` (marking all
+  Exercises 1-10 as completed ✅).
+  8. Run the full test suite (`docker compose run --rm api pytest --cov=app
+  --cov=services`) and ensure all tests pass with coverage >= 70%.
+  9. Propose a commit message (e.g., `feat(s2): add audio tracks endpoint
+  (ex10)`) and wait for my OK before committing.
+     - (b) Endpoint: GET /video/audio-tracks, with the worker operation
+       /video/audio-tracks.
+     - (c) Starting commit for AI B: db7bddbbcff0b96778c6f2dffce8ebc6394fd981
+       (db7bddb, the Ex 8 commit).
+       - Ex 9 and Ex 10 were committed together in 8a5616a, so AI B's starting
+         point also has no Ex 9 code. That doesn't affect the audio-tracks task.
+       - Its AI_CONTEXT.md is the same one AI A had.
+     - Worktree: ../battle_b is detached at db7bddb, with a clean status and no
+       audio-tracks or GOP code. The ..\battle_b\videos junction works
+       (bbb_20s.mp4 is visible).
+       - Before you start AI B's stack, stop this repo's stack (docker compose 
+         down): both publish port 8000.
+  6. Tests: done. 650 passed, 8 skipped, 92 % coverage. These are the same
+     numbers as in PROMPTS.md.
+
+  Two things for you to check
+  - The bonus log file name to save with /export is
+    docs/agent_logs/bonus_handin_fixes_log.txt.
+  - The AI-written "Observations" in docs/ex09_gop_comparison.md contain an
+    error. Point 1 says I-frames "become larger (20.9 KB → 16.3 KB average)",
+    but those numbers show them getting smaller. Point 1 also says the size
+    drops by -13.6% from g=12 to g=30 (both with bf=2), while your paragraph
+    quotes -23.4%. The -23.4% compares against the g=12, bf=0 baseline, so both
+    numbers may be right. I didn't change either.
+
+  Proposed commit (the files above, plus the bonus log if it exists by then):
+  docs(s2): fix links, ex9 paragraph in report, AI_CONTEXT.md update, bonus
+
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+  Should I commit?
+
+✻ Crunched for 32s · done 1:18 PM
+
+❯ Before committing:                                                            
+  1. Fix the error in the AI-written "Observations" of                          
+  docs/ex09_gop_comparison.md: I-frames get SMALLER (20.9 KB → 16.3 KB), not    
+  larger. Also, wherever a percentage appears, state its baseline explicitly    
+  (e.g. "-13.6% vs g=12, bf=2" and "-23.4% vs g=12, bf=0") so the Observations  
+  and our paragraph are consistent. Recompute the percentages from the JSON to  
+  confirm both. Don't touch the "Paragraph without AI" section at all. If the   
+  paragraph itself contains a wrong number, tell me and I'll fix it by hand.    
+  2. AI_CONTEXT.md at 182 lines is fine; keep it.                               
+  3. Leave the Bonus "Manual fixes" as TODO; I'll fill it in the final pass.    
+     I'm now saving this conversation with /export as                           
+  docs/agent_logs/bonus_handin_fixes_log.txt. Then commit everything, including 
+  that log.                                                                     
+
+  Read 1 file, ran 1 shell command (ctrl+o to expand)
+
+● The JSON confirms -11.2% and -23.4%. The -13.6% is wrong: (356,875 − 413,813)
+  / 413,813 = -13.8%. I'll fix that too.
+
+  Read 1 file (ctrl+o to expand)
+
+● Update(docs\ex09_gop_comparison.md)
+  ⎿  Added 3 lines, removed 3 lines
+      21 
+      22  ## Observations
+      23 
+      24 -1. **Increasing GOP size (g=12 → g=30) with bf=2**: Reduces I-f
+         -rame count from 7 to 4, total size drops from 413 KB to 357 KB 
+         -(-13.6%), but I-frames become larger (20.9 KB → 16.3 KB average
+         -).                                                             
+      24 +1. **Increasing GOP size (g=12 → g=30) with bf=2**: Reduces I-f
+         +rame count from 7 to 4, total size drops from 414 KB to 357 KB 
+         +(-13.8% vs g=12, bf=2), and I-frames also become smaller (20.9 
+         +KB → 16.3 KB average).                                         
+      25 
+      26 -2. **Adding B-frames (bf=0 → bf=2) at g=12**: Replaces many P-f
+         -rames with B-frames, reduces total size from 466 KB to 414 KB (
+         --11.2%). B-frames are much smaller (~1.8 KB vs ~5.5 KB for P-fr
+         -ames).                                                         
+      26 +2. **Adding B-frames (bf=0 → bf=2) at g=12**: Replaces many P-f
+         +rames with B-frames, reduces total size from 466 KB to 414 KB (
+         +-11.2% vs g=12, bf=0). B-frames are much smaller (~1.8 KB vs ~5
+         +.5 KB for P-frames).                                           
+      27 
+      28 -3. **Best compression**: g=30, bf=2 gives the smallest file (35
+         -7 KB, -23.4% vs baseline), with only 4 I-frames in 72 frames.  
+      28 +3. **Best compression**: g=30, bf=2 gives the smallest file (35
+         +7 KB, -23.4% vs g=12, bf=0), with only 4 I-frames in 72 frames.
+      29 
+      30  ## Paragraph without AI
+      31 
+
+● Now I'll check that the paragraph is untouched and that the log file exists:
+
+  Ran 1 shell command (ctrl+o to expand)
+
+● I've fixed the Observations, but I haven't committed:
+  docs/agent_logs/bonus_handin_fixes_log.txt doesn't exist yet. /export can only
+  run once my reply has finished, so the log isn't saved yet.
+
+  What changed in docs/ex09_gop_comparison.md (Observations only):
+  - Point 1: "but I-frames become larger" is now "and I-frames also become
+    smaller (20.9 KB → 16.3 KB average)".
+  - Point 1 percentage: it was wrong, not just missing its baseline. It now
+    reads -13.8% vs g=12, bf=2 instead of -13.6%. I also changed "413 KB" to
+    "414 KB", because 413,813 bytes rounds to 414 KB, as point 2 already says.
+  - Point 2: now says -11.2% vs g=12, bf=0.
+  - Point 3: now says -23.4% vs g=12, bf=0.
+  - The table already stated its baseline ("Size reduction vs g=12,bf=0"), so I
+    left it alone.
+
+  Percentages recomputed from the JSON sizes:
+
+  ┌───────────────────────┬─────────────────┬──────────────────────────────┐
+  │      Comparison       │  Sizes (bytes)  │            Result            │
+  ├───────────────────────┼─────────────────┼──────────────────────────────┤
+  │ bf=0 → bf=2, both     │ 466,187 →       │ -11.235 % → -11.2 % ✔        │
+  │ g=12                  │ 413,813         │                              │
+  ├───────────────────────┼─────────────────┼──────────────────────────────┤
+  │ g=12 → g=30, both     │ 413,813 →       │ -13.759 % → -13.8 % (was     │
+  │ bf=2                  │ 356,875         │ -13.6 %)                     │
+  ├───────────────────────┼─────────────────┼──────────────────────────────┤
+  │ g=30, bf=2 vs g=12,   │ 466,187 →       │ -23.448 % → -23.4 % ✔        │
+  │ bf=0                  │ 356,875         │                              │
+  └───────────────────────┴─────────────────┴──────────────────────────────┘
+
+  Your paragraph: I didn't touch it; a byte-for-byte comparison still matches
+  PROMPTS.md. Every number in it is correct. One wording point: "further reduces
+  the file size by 23.4% overall" uses g=12, bf=0 as the baseline. A reader
+  could take "further" to mean compared with g=12, bf=2, which would be -13.8%.
+  If you want it unambiguous, you could add "compared to g=12, bf=0". That's
+  your call.
+
+  As you asked, AI_CONTEXT.md stays at 182 lines and Bonus "Manual fixes" stays
+  a TODO.
+
+  Next step: run /export docs/agent_logs/bonus_handin_fixes_log.txt, then tell
+  me to commit. I'll check the file exists and commit these five files:
+  - AI_CONTEXT.md
+  - PROMPTS.md
+  - docs/ex09_gop_comparison.md
+  - docs/ex10_prompt_battle.md
+  - docs/agent_logs/bonus_handin_fixes_log.txt
+
+  The commit message will be:
+  docs(s2): fix links, ex9 paragraph in report, AI_CONTEXT.md update, bonus
+
+  Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+
+✻ Cogitated for 35s · done 1:21 PM

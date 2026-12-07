@@ -12,7 +12,10 @@ does **today**. Where something is a rule for new work, it says so.
 - Existing endpoints: `GET /health`, `GET /`, `POST /color/rgb-to-yuv`,
   `POST /image/resize`, `POST /image/chroma`, `POST /jpeg/encode`, `POST /battle`,
   `GET /version`, `GET /video/list`, `POST /video/resolution`, `POST /video/chroma`,
-  `POST /video/chroma/compare`, `GET /video/info`, `POST /video/bbb-container`.
+  `POST /video/chroma/compare`, `GET /video/info`, `POST /video/bbb-container`,
+  `GET /video/tracks`, `POST /video/motion-vectors`, `POST /video/yuv-histogram`,
+  `GET /video/gop`, `POST /video/gop-compare`, `GET /video/audio-tracks`
+  (all video routes are in `app/routers/video.py`).
 - Layout: `app/` (main, `routers/`, `schemas.py`, `limits.py`, `errors.py`),
   `services/` (S1 code + `ffmpeg_client.py`), `ffmpeg_worker.py`, `tests/`.
 
@@ -53,6 +56,12 @@ exactly the files it created, and the router returns the result.
   - `/video/probe` – `input_video` from `/videos`; fixed `ffprobe -show_format -show_streams`
     JSON, returned as `{"probe": {"format", "streams"}}` without `format.filename` (section 5)
   - `/video/bbb-container` – `input_video`, `start`; 20 s cut + 3 audio tracks in one `.mp4` (section 5)
+  - `/video/tracks`, `/video/audio-tracks` – `input_video`; fixed ffprobe, no output file (section 5)
+  - `/video/motion-vectors`, `/video/yuv-histogram` – `input_video`, `start`, `duration` 1..10 s;
+    fixed filter graph, output `.mp4` (section 5)
+  - `/video/gop` – `input_video`, `start`, `duration` 1..10 s; ffprobe frame types/sizes
+  - `/video/gop-encode` – `g` 1..300, `bf` 0..16, `start`, `duration` 1..10 s; x264 encode,
+    output `.mp4`, then ffprobe of the output's frames (section 5)
 - Every file name goes through `safe_path()`: plain names only, resolved inside
   `DATA_DIR`, symlink escapes rejected. The output extension is fixed by the operation.
 - Every command gets `-protocol_whitelist file -max_pixels 25000000`; image
@@ -91,8 +100,8 @@ so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
 
 ## 5. Videos
 
-- Big Buck Bunny is on the host in `./videos/` (currently
-  `big_buck_bunny_720p_h264.mov`). `videos/` and all video extensions are in
+- Big Buck Bunny is on the host in `./videos/` (`big_buck_bunny_720p_h264.mov`, plus
+  outputs saved there by hand, e.g. `bbb_20s.mp4` from Ex 5, used by Ex 6–10). `videos/` and all video extensions are in
   `.gitignore` and `.dockerignore`: **never commit or bake a video into an image.**
 - `./videos` is mounted read-only at `/videos` in **both** containers
   (env `VIDEOS_DIR=/videos`); outputs go to the shared volume `/data`.
@@ -116,6 +125,25 @@ so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
   (`BBB_AUDIO_TRACKS`), stream-copy mux. Temp files `bbb_<uuid>_*` in `/data`, always
   deleted. Track names go in `handler_name` (ffmpeg 5.1's mp4 muxer drops `title`).
   Client HTTP timeout 300 s; the API checks start/audio first via `probe_video`.
+- Worker `/video/tracks` (S2 Ex 6): `ffprobe -show_streams`; returns `track_count` and
+  `tracks` (`index`, `type`, `codec`; streams without a codec name are skipped).
+  `GET /video/tracks`.
+- Worker `/video/motion-vectors` (S2 Ex 7): `scale=iw*2:ih*2,codecview=mv=pf+bf+bb:qp=1`
+  (ffmpeg 5.1's codecview has no `mb_type`); `/video/yuv-histogram` (S2 Ex 8):
+  `scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components=7`.
+  Both: x264 veryfast CRF 23 yuv420p, audio kept, `-fs 200MB`, ffmpeg timeout 90 s.
+  `POST /video/motion-vectors` and `POST /video/yuv-histogram` return the MP4 like Ex 2.
+- Worker `/video/gop` (S2 Ex 9): `ffprobe -show_entries frame=pict_type,pkt_size
+  -read_intervals start%+duration` on the source; returns `total_frames`, I/P/B `counts`,
+  `gop_pattern_sample` (first 100 types) and `frames`. `GET /video/gop`.
+- Worker `/video/gop-encode` (S2 Ex 9): x264 veryfast CRF 23 with `-g`/`-bf`, then the same
+  frame probe on the output; adds average I/P/B sizes and `total_size_bytes`.
+  `POST /video/gop-compare` takes `combinations` (JSON list of `{g, bf, label?}`, checked in
+  the router), encodes them one after the other and deletes each output.
+- Worker `/video/audio-tracks` (S2 Ex 10): `ffprobe -select_streams a`; returns
+  `audio_track_count` and `audio_tracks` (index, codec, sample rate, channels, layout,
+  bitrate). `GET /video/audio-tracks`.
+- Probe-only operations use ffprobe timeout 15 s and client HTTP timeout 30 s.
 
 ## 6. Testing
 
