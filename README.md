@@ -169,14 +169,21 @@ Response on `bbb_20s.mp4` (full: [docs/ex06_tracks_response.json](docs/ex06_trac
 Generates a video visualizing macroblocks and motion vectors using the `codecview` filter. Query params: `video` (plain file name from `/video/list`), `start` (seconds, default 0), `duration` (seconds, default 5, max 10).
 
 - **Input**: source video segment
-- **Processing**: scales 2x for visibility, applies `codecview=mv=pf+bf+bb:qp=1` to show motion vectors (forward/backward for P/B frames) and quantization parameters (macroblock-level)
+- **Input**: decoded with `-flags2 +export_mvs` (motion vectors) and `-export_side_data venc_params` (block data). Without these, `codecview` has nothing to draw and the output is just the video.
+- **Processing**: `codecview=mv=pf+bf+bb:block=1` on the original frame. Arrows show the motion vectors (P-frames forward, B-frames forward and backward). Lines show the macroblock grid. Then the frame is scaled down only if it's larger than 1280x720.
+- **Macroblocks, honestly**: `block=1` draws the blocks exported by ffmpeg 5.1's H.264 decoder, which is one 16x16 block per macroblock. So it's the stream's **macroblock grid**, not the encoder's real sub-partitioning (16x8, 8x8, 4x4). This codecview has no `mb_type` option, and `qp=1` draws nothing.
 - **Output**: MP4 download (h264, yuv420p, playable)
 
 ```powershell
-curl.exe -X POST -o videos/motion_vectors.mp4 "http://127.0.0.1:8000/video/motion-vectors?video=bbb_20s.mp4&start=0&duration=5"
+curl.exe -X POST -o videos/ex07_motion_vectors.mp4 "http://127.0.0.1:8000/video/motion-vectors?video=bbb_20s.mp4&start=15&duration=5"
 ```
 
-Output verified with ffprobe: 5s duration, h264 2560x1440 (2x scale of 1280x720), aac audio.
+Output: HTTP 200 in 1.6 s, 2.4 MB, h264 1280x720 + aac, 5.00 s. Frames from it (15–20 s of `bbb_20s.mp4`, the bird scene):
+
+| | |
+|---|---|
+| [![frame 1](docs/screenshots/ex07_motion_vectors_1.png)](docs/screenshots/ex07_motion_vectors_1.png) | [![frame 2](docs/screenshots/ex07_motion_vectors_2.png)](docs/screenshots/ex07_motion_vectors_2.png) |
+| [![frame 3](docs/screenshots/ex07_motion_vectors_3.png)](docs/screenshots/ex07_motion_vectors_3.png) | |
 
 ### `POST /video/yuv-histogram` (Exercise 8)
 
@@ -259,7 +266,7 @@ Response on `bbb_20s.mp4` (full: [docs/ex10_audio_tracks_response.json](docs/ex1
 | 4 | Video info with ffprobe (codec, profile/level, bitrate, fps, pix_fmt…), [example response](docs/ex04_video_info_example.json) | `GET /video/info` | ✅ Done |
 | 5 | BBB container: 20 s cut + AAC mono / MP3 stereo / AC3 tracks in one MP4, [ffprobe output](docs/ex05_ffprobe_output.txt) | `POST /video/bbb-container` | ✅ Done |
 | 6 | Track counter: list all streams with index, type, codec, [response](docs/ex06_tracks_response.json) | `GET /video/tracks` | ✅ Done |
-| 7 | Macroblocks & motion vectors: codecview filter (mv + qp), [ffprobe output](#post-video-motion-vectors-exercise-7) | `POST /video/motion-vectors` | ✅ Done |
+| 7 | Macroblocks & motion vectors: codecview (mv + 16x16 macroblock grid, exported MVs), [frames](#post-video-motion-vectors-exercise-7) | `POST /video/motion-vectors` | ✅ Done |
 | 8 | YUV histogram: histogram filter (waveform stacked), [screenshot](docs/screenshots/ex08_yuv_histogram.png) | `POST /video/yuv-histogram` | ✅ Done |
 | 9 | GOP explorer: ffprobe frame analysis + libx264 GOP comparison, [data](docs/ex09_gop_comparison.json) [analysis](docs/ex09_gop_comparison.md) | `GET /video/gop`, `POST /video/gop-compare` | ✅ Done |
 | 10 | Audio tracks: list audio streams with codec, sample rate, channels, layout, bitrate, [response](docs/ex10_audio_tracks_response.json) | `GET /video/audio-tracks` | ✅ Done |

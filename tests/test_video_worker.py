@@ -11,6 +11,7 @@ with DATA_DIR (and here VIDEOS_DIR) pointing at pytest tmp dirs.
   ffmpeg image (see PROMPTS.md, Exercise 2).
 """
 import json
+import re
 import shutil
 import subprocess
 import threading
@@ -563,13 +564,19 @@ def test_video_motion_vectors_builds_fixed_command(chroma_worker):
     assert cmd[cmd.index("-i") + 1] == str((videos_dir / "clip.mov").resolve())
     assert cmd[-1] == str((data_dir / "out.mp4").resolve())
     assert (cmd[cmd.index("-ss") + 1], cmd[cmd.index("-t") + 1]) == ("3", "4")
-    # Check codecview filter is present
-    vf_idx = cmd.index("-vf")
-    vf = cmd[vf_idx + 1]
-    assert "codecview" in vf
-    assert "mv=pf+bf+bb" in vf
-    assert "qp=1" in vf
-    assert "scale=iw*2:ih*2" in vf
+    # Input options that make the decoder export what codecview draws; they
+    # must come before -i, otherwise the filter silently draws nothing.
+    i = cmd.index("-i")
+    assert cmd[cmd.index("-flags2") + 1] == "+export_mvs" and cmd.index("-flags2") < i
+    assert cmd[cmd.index("-export_side_data") + 1] == "venc_params"
+    assert cmd.index("-export_side_data") < i
+    # Fixed filter: vectors + macroblock grid on the original frame, then
+    # only a downscale to fit 1280x720 (no upscale, no qp=1)
+    vf = cmd[cmd.index("-vf") + 1]
+    assert vf == ffmpeg_worker.MOTION_VECTORS_FILTER
+    assert vf.startswith("codecview=mv=pf+bf+bb:block=1,scale=")
+    assert "min(iw,1280)" in vf and "min(ih,720)" in vf
+    assert "qp=1" not in vf and "iw*2" not in vf
     assert cmd[cmd.index("-c:v") + 1] == "libx264"
     assert cmd[cmd.index("-preset") + 1] == "veryfast"
     assert cmd[cmd.index("-crf") + 1] == "23"
@@ -599,38 +606,69 @@ def test_video_motion_vectors_missing_input(chroma_worker):
     assert fake.commands == []
 
 
+def _avg_psnr(a, b):
+    """Average PSNR (dB) of video b against video a, frame by frame (ffmpeg psnr filter)."""
+    res = subprocess.run(
+        ["ffmpeg", "-hide_banner", "-i", str(a), "-i", str(b),
+         "-lavfi", "psnr", "-f", "null", "-"],
+        capture_output=True, text=True, check=True, timeout=30)
+    match = re.search(r"average:(\S+)", res.stderr)
+    assert match, res.stderr
+    return float(match.group(1))  # "inf" -> float("inf") for identical videos
+
+
 @pytest.mark.skipif(shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
                     reason="ffmpeg is only installed in the ffmpeg image")
 def test_video_motion_vectors_real_ffmpeg(tmp_path, monkeypatch):
-    """1-second testsrc -> /video/motion-vectors -> output with codecview filter."""
+    """Panning 1 s clip -> /video/motion-vectors -> vectors and grid really drawn.
+
+    Checking codec and size is not enough: without -flags2 +export_mvs the
+    command runs fine but codecview draws nothing. So the output is compared
+    with the source (PSNR) next to a control: the same x264 encode WITHOUT
+    codecview. Re-encoding alone keeps the PSNR high; the drawn vectors and
+    16x16 block lines must lower it clearly.
+    """
     server, base, videos_dir, data_dir = _start_worker(tmp_path, monkeypatch)
     try:
+        src = videos_dir / "pan.mp4"
+        # A 320x240 window panning over a larger testsrc: real motion for
+        # the decoder to export as motion vectors (P-frames).
         subprocess.run(
             ["ffmpeg", "-y", "-loglevel", "error",
-             "-f", "lavfi", "-i", "testsrc=duration=1:size=320x240:rate=25",
+             "-f", "lavfi", "-i",
+             "testsrc=duration=1:size=640x480:rate=25,crop=320:240:t*80:t*40",
              "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
-             str(videos_dir / "testsrc.mp4")],
+             str(src)],
             check=True, timeout=30)
-        r = _mv(base, input_video="testsrc.mp4", duration=1)
+        r = _mv(base, input_video="pan.mp4", duration=1)
         assert r.status_code == 200 and r.json() == {"success": True}
         assert str(tmp_path) not in r.text
-        # Verify output file exists and is valid
         out_files = list(data_dir.iterdir())
-        assert len(out_files) == 1
-        assert out_files[0].suffix == ".mp4"
-        assert out_files[0].stat().st_size > 0
-        # Probe the output to verify it's playable
+        assert len(out_files) == 1 and out_files[0].suffix == ".mp4"
+        out = out_files[0]
         probe = subprocess.run(
             ["ffprobe", "-v", "error", "-show_entries",
              "stream=codec_type,codec_name,width,height:format=duration",
-             "-of", "json", str(out_files[0])],
+             "-of", "json", str(out)],
             capture_output=True, text=True, check=True, timeout=30)
         info = json.loads(probe.stdout)
         assert info["streams"][0]["codec_type"] == "video"
         assert info["streams"][0]["codec_name"] == "h264"
-        assert info["streams"][0]["width"] == 640  # 320 * 2 (scale)
-        assert info["streams"][0]["height"] == 480  # 240 * 2 (scale)
+        # Smaller than 1280x720: kept at the original size (no upscale)
+        assert (info["streams"][0]["width"], info["streams"][0]["height"]) == (320, 240)
         assert 0.9 <= float(info["format"]["duration"]) <= 1.1
+
+        # Control: same encoder settings as the worker, but no codecview
+        control = tmp_path / "control.mp4"
+        subprocess.run(
+            ["ffmpeg", "-y", "-loglevel", "error", "-i", str(src),
+             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+             "-pix_fmt", "yuv420p", str(control)],
+            check=True, timeout=30)
+        psnr_control = _avg_psnr(src, control)
+        psnr_output = _avg_psnr(src, out)
+        assert psnr_control > 35, psnr_control
+        assert psnr_output < psnr_control - 10, (psnr_output, psnr_control)
     finally:
         server.shutdown()
         server.server_close()

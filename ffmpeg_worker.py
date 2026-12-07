@@ -86,6 +86,15 @@ VIDEO_MAX_OUTPUT_BYTES = 200 * 1024 * 1024
 # API client waits longer than this (VIDEO_HTTP_TIMEOUT_S in the client)
 VIDEO_FFMPEG_TIMEOUT_S = 90
 
+# POST /video/motion-vectors (S2 Ex 7): fixed filter graph, see
+# _handle_video_motion_vectors. Motion vectors + macroblock grid drawn on the
+# original frame, then scaled down only if larger than 1280x720.
+MOTION_VECTORS_FILTER = (
+    "codecview=mv=pf+bf+bb:block=1,"
+    "scale=w='min(iw,1280)':h='min(ih,720)'"
+    ":force_original_aspect_ratio=decrease:force_divisible_by=2"
+)
+
 # POST /video/chroma (S2 Ex 3): one fixed CRF and preset for every mode, so
 # file sizes differ only because of the chroma subsampling. Subsampling names
 # map to pix_fmts only through PIX_FMT_BY_SUBSAMPLING (whitelist above).
@@ -675,14 +684,26 @@ class FFmpegHandler(BaseHTTPRequestHandler):
             self._send_error(404, "Input video not found")
             return
 
-        # Use codecview filter to visualize macroblocks and motion vectors
-        # mv=pf+bf+bb shows motion vectors for P-frames (pf), forward B-frames (bf), backward B-frames (bb)
-        # qp=1 shows quantization parameters (macroblock-level quality)
-        # The filter graph: scale to make vectors more visible, then codecview
+        # codecview only draws what the decoder exports, so two input options
+        # are needed (without them the filter silently draws nothing):
+        # - "-flags2 +export_mvs": export the motion vectors; mv=pf+bf+bb then
+        #   draws those of P-frames (pf) and the forward (bf) / backward (bb)
+        #   ones of B-frames.
+        # - "-export_side_data venc_params": export the per-block coding
+        #   parameters; block=1 then draws the block boundaries. ffmpeg 5.1's
+        #   H.264 decoder exports one 16x16 block per macroblock, so this is
+        #   the stream's macroblock grid, not the sub-partitions (16x8, 8x8...).
+        # ("qp=1" is not used: in ffmpeg 5.1 it draws nothing, and with
+        # venc_params it fails with "Function not implemented".)
+        # codecview runs first, on the original frame, so the vectors and
+        # blocks line up with it; then the frame is only scaled DOWN to fit
+        # 1280x720 (never up), keeping the aspect ratio and even sizes.
+        # Options: https://ffmpeg.org/ffmpeg-filters.html#codecview
         cmd = [
             "ffmpeg", "-y", "-loglevel", "error", *INPUT_OPTS,
+            "-export_side_data", "venc_params", "-flags2", "+export_mvs",
             "-ss", str(start), "-t", str(duration), "-i", input_path,
-            "-vf", "scale=iw*2:ih*2,codecview=mv=pf+bf+bb:qp=1",
+            "-vf", MOTION_VECTORS_FILTER,
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
             "-pix_fmt", "yuv420p",
             "-movflags", "+faststart", "-write_tmcd", "0",

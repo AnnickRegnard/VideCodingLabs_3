@@ -128,9 +128,14 @@ so either can delete the other's files in `/data`). Limits: api 1.5 GB / 2 CPU /
 - Worker `/video/tracks` (S2 Ex 6): `ffprobe -show_streams`; returns `track_count` and
   `tracks` (`index`, `type`, `codec`; streams without a codec name are skipped).
   `GET /video/tracks`.
-- Worker `/video/motion-vectors` (S2 Ex 7): `scale=iw*2:ih*2,codecview=mv=pf+bf+bb:qp=1`
-  (ffmpeg 5.1's codecview has no `mb_type`); `/video/yuv-histogram` (S2 Ex 8):
-  `scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components=7`.
+- Worker `/video/motion-vectors` (S2 Ex 7): input options `-export_side_data venc_params
+  -flags2 +export_mvs` (without them codecview silently draws nothing), then
+  `MOTION_VECTORS_FILTER` = `codecview=mv=pf+bf+bb:block=1` + downscale-only to fit 1280x720.
+  `block=1` draws the decoder's 16x16 macroblock grid, not sub-partitions; ffmpeg 5.1's
+  codecview has no `mb_type`, and `qp=1` draws nothing. Its real-ffmpeg test checks the
+  overlay via PSNR against a plain re-encode. `/video/yuv-histogram` (S2 Ex 8):
+  `scale=iw*2:ih*2,format=yuv420p,histogram=display_mode=2:levels_mode=0:components=7`
+  (output is the 256x636 histogram only).
   Both: x264 veryfast CRF 23 yuv420p, audio kept, `-fs 200MB`, ffmpeg timeout 90 s.
   `POST /video/motion-vectors` and `POST /video/yuv-histogram` return the MP4 like Ex 2.
 - Worker `/video/gop` (S2 Ex 9): `ffprobe -show_entries frame=pict_type,pkt_size
